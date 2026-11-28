@@ -1,0 +1,105 @@
+name: build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check registry configuration
+        id: cfg
+        env:
+          REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+          USERNAME: ${{ secrets.NEXUS_USERNAME }}
+          PASSWORD: ${{ secrets.NEXUS_PASSWORD }}
+          DEVOPS_PAT: ${{ secrets.DEVOPS_PAT }}
+        run: |
+          set -euo pipefail
+          missing=""
+          [ -z "$REGISTRY" ] && missing="$missing NEXUS_REGISTRY"
+          [ -z "$USERNAME" ] && missing="$missing NEXUS_USERNAME"
+          [ -z "$PASSWORD" ] && missing="$missing NEXUS_PASSWORD"
+          [ -z "$DEVOPS_PAT" ] && missing="$missing DEVOPS_PAT"
+          if [ -n "$missing" ]; then
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "::warning::Image publication skipped; set the repository secrets:$missing"
+          else
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/checkout@v4
+        if: steps.cfg.outputs.ready == 'true'
+
+      - name: Compute image tag
+        id: tag
+        if: steps.cfg.outputs.ready == 'true'
+        run: echo "tag=$(date -u +%Y%m%d)-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Docker Buildx
+        if: steps.cfg.outputs.ready == 'true'
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login to Nexus
+        if: steps.cfg.outputs.ready == 'true'
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.NEXUS_REGISTRY }}
+          username: ${{ secrets.NEXUS_USERNAME }}
+          password: ${{ secrets.NEXUS_PASSWORD }}
+
+      - name: Build and push
+        if: steps.cfg.outputs.ready == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: true
+          platforms: linux/amd64
+          tags: |
+            ${{ secrets.NEXUS_REGISTRY }}/code418:${{ steps.tag.outputs.tag }}
+            ${{ secrets.NEXUS_REGISTRY }}/code418:latest
+          cache-from: type=gha,scope=code418
+          cache-to: type=gha,scope=code418,mode=max
+
+      - name: Install yq
+        if: steps.cfg.outputs.ready == 'true'
+        uses: mikefarah/yq@v4
+
+      - name: Checkout devops
+        if: steps.cfg.outputs.ready == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: zakharovellia/devops
+          token: ${{ secrets.DEVOPS_PAT }}
+          path: devops
+          fetch-depth: 0
+
+      - name: Bump the code418 manifest
+        if: steps.cfg.outputs.ready == 'true'
+        working-directory: devops
+        env:
+          TAG: ${{ steps.tag.outputs.tag }}
+          REGISTRY: ${{ secrets.NEXUS_REGISTRY }}
+        run: |
+          set -euo pipefail
+          IMAGE="${REGISTRY}/code418:${TAG}"
+          yq -i '(.spec.template.spec.containers[] | select(.name == "code418") | .image) = strenv(IMAGE)' k3s/code418.yml
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add k3s/code418.yml
+          if git diff --cached --quiet; then
+            echo "Manifest already points at ${IMAGE}."
+            exit 0
+          fi
+          git commit -m "bump(code418): ${TAG}"
+          git pull --rebase origin main
+          git push origin main
