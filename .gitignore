@@ -1,0 +1,14 @@
+# build artifacts
+bin/
+web/dist/
+README.zip
+
+# dependencies
+vendor/
+web/node_modules/
+
+# local env & runtime data
+.env
+certs/
+fonts-upload/
+repos/

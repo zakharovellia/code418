@@ -1,0 +1,176 @@
+package core
+
+import (
+	"context"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"code418/internal/config"
+	"code418/internal/db"
+	"code418/internal/llm"
+	"code418/internal/plugins"
+	"code418/internal/secrets"
+	"code418/internal/skills"
+)
+
+func testDB(t *testing.T) *db.DB {
+	t.Helper()
+	t.Setenv("CODE418_HOME", t.TempDir())
+	d, err := db.Open()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func TestFrontmatter(t *testing.T) {
+	fm := skills.ParseFrontmatter("---\nname: swarm\ndescription: \"Fan out N \\\"workers\\\".\"\ndisable-model-invocation: true\nlong: >\n  one\n  two\n---\nbody")
+	if fm["name"] != "swarm" || fm["description"] != `Fan out N "workers".` || fm["disable-model-invocation"] != "true" || fm["long"] != "one two" {
+		t.Fatalf("got %#v", fm)
+	}
+}
+
+func TestCatalogSplitsAutoAndExplicit(t *testing.T) {
+	d := testDB(t)
+	dir := t.TempDir()
+	for name, auto := range map[string]bool{"alpha": true, "beta": false} {
+		p := filepath.Join(dir, name)
+		_ = os.MkdirAll(p, 0o700)
+		extra := ""
+		if !auto {
+			extra = "disable-model-invocation: true\n"
+		}
+		_ = os.WriteFile(filepath.Join(p, "SKILL.md"), []byte("---\nname: "+name+"\ndescription: use for "+name+"\n"+extra+"---\n# "+name), 0o600)
+	}
+	if _, err := skills.Register(d, "src", dir); err != nil {
+		t.Fatal(err)
+	}
+	cat := skills.Catalog(d, "worker")
+	if !strings.Contains(cat, "- alpha: use for alpha") || strings.Contains(cat, "- beta") || !strings.Contains(cat, "names them: beta") {
+		t.Fatalf("catalog:\n%s", cat)
+	}
+	if _, err := skills.Update(d, "alpha", []string{"reviewer"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(skills.Catalog(d, "worker"), "alpha") {
+		t.Fatal("alpha must be hidden from worker after roles change")
+	}
+	if _, _, err := skills.Load(d, "alpha", "worker"); err == nil {
+		t.Fatal("load must respect roles")
+	}
+}
+
+func TestSecretsRoundTripAndScope(t *testing.T) {
+	d := testDB(t)
+	if err := secrets.Put(d, "k", secrets.TaskScope(7), "v4lue", 0); err != nil {
+		t.Fatal(err)
+	}
+	if v, ok, _ := secrets.ForTask(d, "k", 7); !ok || v != "v4lue" {
+		t.Fatalf("got %q %v", v, ok)
+	}
+	if _, ok, _ := secrets.ForTask(d, "k", 8); ok {
+		t.Fatal("other task must not see the secret")
+	}
+	var ct []byte
+	_ = d.QueryRow(`select ct from secrets`).Scan(&ct)
+	if strings.Contains(string(ct), "v4lue") {
+		t.Fatal("stored in plain text")
+	}
+	if got := secrets.Redact("x v4lue y", map[string]string{"k": "v4lue"}); got != "x [secret:k] y" {
+		t.Fatal(got)
+	}
+}
+
+func TestToOpenAIOrdersToolResultsFirst(t *testing.T) {
+	msgs := []llm.Msg{
+		{Role: "user", Content: []llm.Block{{Type: "text", Text: "hi"}}},
+		{Role: "assistant", Content: []llm.Block{{Type: "text", Text: "ok"}, {Type: "tool_use", ID: "c1", Name: "bash", Input: []byte(`{"command":"ls"}`)}}},
+		{Role: "user", Content: []llm.Block{{Type: "tool_result", ToolUseID: "c1", Content: "a.go"}, {Type: "text", Text: "[operator] stop"}}},
+	}
+	out := llm.ToOpenAI("sys", msgs)
+	roles := []string{}
+	for _, m := range out {
+		roles = append(roles, m["role"].(string))
+	}
+	if strings.Join(roles, ",") != "system,user,assistant,tool,user" {
+		t.Fatalf("roles %v", roles)
+	}
+}
+
+func TestFamily(t *testing.T) {
+	cases := map[string]string{
+		"openrouter/z-ai/glm-4.6": "zhipu", "openrouter/google/gemini-2.5-pro": "google", "anthropic/claude-sonnet-5-5": "anthropic",
+		"ollama/qwen3:32b": "qwen", "vllm/deepseek-ai/DeepSeek-V3": "deepseek", "mock/alpha": "mock:alpha",
+	}
+	for ref, want := range cases {
+		if got := llm.Family(ref); got != want {
+			t.Errorf("%s: got %s want %s", ref, got, want)
+		}
+	}
+}
+
+func TestInsertTaskIdempotent(t *testing.T) {
+	d := testDB(t)
+	a, created, _ := d.InsertTask(db.NewTask{Repo: "r", Title: "x", ExternalID: "e1", Source: "jira"})
+	b, created2, _ := d.InsertTask(db.NewTask{Repo: "r", Title: "x", ExternalID: "e1", Source: "jira"})
+	c, created3, _ := d.InsertTask(db.NewTask{Repo: "r", Title: "x", ExternalID: "e1", Source: "github"})
+	if !created || created2 || !created3 || a.ID != b.ID || c.ID == a.ID {
+		t.Fatalf("ids %d %d %d created %v %v %v", a.ID, b.ID, c.ID, created, created2, created3)
+	}
+}
+
+func TestCoordinatorPluginPool(t *testing.T) {
+	d := testDB(t)
+	cfg := config.Default()
+	stub, _ := filepath.Abs("../../scripts/mcp_search_stub.py")
+	cfg.Plugins["web"] = config.Plugin{Command: "python3", Args: []string{stub}, Env: map[string]string{"STUB_KEY": "{{secret:k}}"}, Roles: []string{"coordinator"}}
+	pool := plugins.NewPool("coordinator")
+	defer pool.Close()
+
+	if _, notes := pool.Tools(cfg, d); len(notes) == 0 || !strings.Contains(notes[0], `secret "k" is not set`) {
+		t.Fatalf("missing secret must be reported, got %v", notes)
+	}
+	if err := secrets.Put(d, "k", "plugin:web", "s3cr3t-value", 0); err != nil {
+		t.Fatal(err)
+	}
+	tools, notes := pool.Tools(cfg, d)
+	if len(notes) > 0 || tools["web__search"].Name != "search" {
+		t.Fatalf("tools %v notes %v", tools, notes)
+	}
+	if w, _ := plugins.ForRole(cfg, d, "worker"); len(w) != 0 {
+		t.Fatal("worker must not see a coordinator-only plugin")
+	}
+	out, err := pool.Call(context.Background(), "web__search", []byte(`{"query":"x"}`))
+	if err != nil || !strings.Contains(out, "results for x") || strings.Contains(out, "s3cr3t-value") {
+		t.Fatalf("out %q err %v", out, err)
+	}
+}
+
+func TestSplitRefRejectsEmptyModel(t *testing.T) {
+	for _, ref := range []string{"", "foo", "/bar", "foo/", "foo//"} {
+		if _, _, err := llm.SplitRef(ref); err == nil {
+			t.Errorf("SplitRef(%q) accepted an empty or missing part", ref)
+		}
+	}
+	for _, ref := range []string{"foo/", "foo/---", "foo//"} {
+		if got := llm.Family(ref); got == "" {
+			t.Errorf("Family(%q) returned an empty family", ref)
+		}
+	}
+}
+
+func TestSecretEnvNameIsCollisionFree(t *testing.T) {
+	if secrets.EnvName("api-key") == secrets.EnvName("api.key") {
+		t.Fatal("api-key and api.key map to the same environment variable")
+	}
+}
+
+func TestRedactLongestFirst(t *testing.T) {
+	values := map[string]string{"short": "abcd", "long": "abcdef"}
+	got := secrets.Redact("value=abcdef", values)
+	if got != "value=[secret:long]" {
+		t.Fatalf("got %q", got)
+	}
+}

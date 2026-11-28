@@ -1,0 +1,101 @@
+#!/usr/bin/env bash
+# End-to-end check with the mock provider: no network, no API keys.
+# Covers: task via API → worker → coordinator review (other model family) → verify → auto-merge; ask_human pause/resume; secret request,
+# encrypted storage, env injection and redaction.
+set -euo pipefail
+BIN=${BIN:-/tmp/code418-bin}
+export CODE418_HOME=$(mktemp -d)
+PORT=4199
+trap 'kill $SRV 2>/dev/null || true; rm -rf "$CODE418_HOME"' EXIT
+
+REPO=$CODE418_HOME/repo
+mkdir -p "$REPO" && git -C "$REPO" init -q -b main && git -C "$REPO" -c user.email=t@t -c user.name=t commit -q --allow-empty -m init
+git -C "$REPO" config user.email t@t && git -C "$REPO" config user.name t
+
+mkdir -p "$CODE418_HOME/config"
+cat > "$CODE418_HOME/config/config.json" <<EOF
+{ "http": {"host": "127.0.0.1", "port": $PORT}, "slots": 2, "lease_ttl_sec": 8, "max_steps": 20,
+  "coordinator": {"mode": "llm"},
+  "models": {"coordinator": ["mock/coord"], "worker": ["mock/coord", "mock/alpha"]},
+  "repos": {"demo": {"path": "$REPO", "base": "main", "verify": "test -f MOCK.md"}} }
+EOF
+
+$BIN serve > "$CODE418_HOME/serve.log" 2>&1 &
+SRV=$!
+for i in $(seq 50); do grep -q token= "$CODE418_HOME/serve.log" 2>/dev/null && break; sleep 0.2; done
+TOK=$(cat "$CODE418_HOME/config/admin.token")
+H=(-s -H "authorization: Bearer $TOK" -H "content-type: application/json")
+U=http://127.0.0.1:$PORT
+
+state() { curl "${H[@]}" "$U/api/tasks/$1" | python3 -c 'import sys,json; print(json.load(sys.stdin)["state"])'; }
+wait_state() { for i in $(seq 100); do s=$(state "$1"); [ "$s" = "$2" ] && return 0; sleep 0.3; done; echo "FAIL: $1 is $s, want $2"; tail -30 "$CODE418_HOME/serve.log"; exit 1; }
+open_q() { curl "${H[@]}" "$U/api/state" | python3 -c 'import sys,json; q=json.load(sys.stdin)["questions"]; print(q[0]["key"] if q else "")'; }
+
+echo "1) happy path"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"add mock file","external_id":"ext-1"}' > /dev/null
+code=$(curl "${H[@]}" -o /dev/null -w '%{http_code}' -X POST "$U/api/tasks" -d '{"repo":"demo","title":"add mock file","external_id":"ext-1"}')
+[ "$code" = 200 ] || { echo "FAIL: idempotent create returned $code"; exit 1; }
+wait_state T-1 merged
+git -C "$REPO" log --oneline main | grep -q "mock change" || { echo "FAIL: main has no mock commit"; exit 1; }
+L=$(curl "${H[@]}" "$U/api/log?limit=500" | python3 -c 'import sys,json; [print(e["kind"], e["text"]) for e in json.load(sys.stdin)]')
+echo "$L" | grep -q '^tool get_diff .*T-1' || { echo "FAIL: coordinator did not read the diff"; exit 1; }
+echo "$L" | grep -q 'worker started on mock/alpha' || { echo "FAIL: worker must skip the coordinator family (mock/coord)"; exit 1; }
+echo "   merged after the coordinator read the diff; worker on mock/alpha, mock/coord skipped as the coordinator's family"
+
+echo "2) ask_human → gate → answer → resume"
+git -C "$REPO" rm -q MOCK.md && git -C "$REPO" commit -qm "reset"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"needs a decision [ask]"}' > /dev/null
+wait_state T-2 gate
+Q=$(open_q); curl "${H[@]}" -X POST "$U/api/questions/$Q/answer" -d '{"answer":"1"}' > /dev/null
+wait_state T-2 merged
+echo "   $Q answered, resumed, merged"
+
+echo "3) secret: request → masked answer → env injection → redaction"
+git -C "$REPO" rm -q MOCK.md && git -C "$REPO" commit -qm "reset"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"use a key [secret]"}' > /dev/null
+wait_state T-3 gate
+Q=$(open_q); curl "${H[@]}" -X POST "$U/api/questions/$Q/answer" -d '{"answer":"sk-SUPERSECRET-123"}' > /dev/null
+wait_state T-3 merged
+if grep -rq "sk-SUPERSECRET-123" "$CODE418_HOME/data" "$CODE418_HOME/serve.log" 2>/dev/null; then echo "FAIL: secret leaked to disk/logs"; exit 1; fi
+curl "${H[@]}" "$U/api/log?limit=1000" | grep -q 'key is \[secret:demo_key\]' || { echo "FAIL: redacted output not found"; exit 1; }
+echo "   value never on disk in plain text, output redacted"
+
+echo "4) failure path: no commits → 3 attempts → failed"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"cannot do it [fail]"}' > /dev/null
+wait_state T-4 failed
+echo "   failed after 3 attempts, question raised: $(open_q)"
+
+echo "5) hung agent: SIGSTOP → lease expires → reaper kills the process group → requeued; then abort"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"hangs [slow]"}' > /dev/null
+wait_state T-5 running
+sleep 1
+PID=$(curl "${H[@]}" "$U/api/state" | python3 -c 'import sys,json; a=[x for x in json.load(sys.stdin)["agents"] if x["task_key"]=="T-5" and x["pid"]]; print(a[0]["pid"])')
+kill -STOP -- "-$PID"
+for i in $(seq 60); do curl "${H[@]}" "$U/api/log?limit=2000" | grep -q "lease_expired: reaper killed pgid $PID" && break; sleep 0.5; done
+curl "${H[@]}" "$U/api/log?limit=2000" | grep -q "lease_expired: reaper killed pgid $PID" || { echo "FAIL: reaper did not fire"; exit 1; }
+kill -0 "$PID" 2>/dev/null && { echo "FAIL: agent $PID still alive"; exit 1; }
+echo "   reaper killed pgid $PID"
+curl "${H[@]}" -X POST "$U/api/tasks/T-5/abort" > /dev/null
+wait_state T-5 aborted
+sleep 4
+curl "${H[@]}" "$U/api/state" | python3 -c 'import sys,json; a=[x for x in json.load(sys.stdin)["agents"] if x["task_key"]=="T-5"]; sys.exit(1 if a else 0)' || { echo "FAIL: T-5 agent survived abort"; exit 1; }
+for i in $(seq 20); do kill -0 -- "-$PID" 2>/dev/null || break; sleep 0.2; done
+kill -0 -- "-$PID" 2>/dev/null && { echo "FAIL: child process in group $PID survived"; exit 1; }
+echo "   aborted, no agent or child process left"
+
+echo "6) MCP plugin: secret → plugin env → tool call → redacted result"
+curl "${H[@]}" -X PUT "$U/api/secrets/stub_key" -d '{"value":"stub-SECRET-987"}' > /dev/null
+curl "${H[@]}" -X PUT "$U/api/plugins/search" -d "{\"command\":\"python3\",\"args\":[\"$(cd "$(dirname "$0")" && pwd)/mcp_search_stub.py\"],\"env\":{\"STUB_KEY\":\"{{secret:stub_key}}\"},\"roles\":[\"worker\"]}" > /dev/null
+T=$(curl "${H[@]}" -X POST "$U/api/plugins/search/test")
+echo "$T" | grep -q '"name":"search"' || { echo "FAIL: plugin test: $T"; exit 1; }
+curl "${H[@]}" "$U/api/plugins" | grep -q '{{secret:stub_key}}' || { echo "FAIL: plugin list should show the handle"; exit 1; }
+git -C "$REPO" rm -q MOCK.md && git -C "$REPO" commit -qm "reset"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"look it up [search]"}' > /dev/null
+wait_state T-6 merged
+L=$(curl "${H[@]}" "$U/api/log?limit=3000" | python3 -c 'import sys,json; [print(e["kind"], e["text"]) for e in json.load(sys.stdin)]')
+echo "$L" | grep -q '^tool search__search' || { echo "FAIL: worker did not call the plugin tool"; exit 1; }
+echo "$L" | grep -q 'results for golang mcp.*key=\[secret:plugin:stub_key\]' || { echo "FAIL: plugin output missing or not redacted"; echo "$L" | grep -i search; exit 1; }
+if grep -rq "stub-SECRET-987" "$CODE418_HOME/data" "$CODE418_HOME/config" "$CODE418_HOME/serve.log" 2>/dev/null; then echo "FAIL: plugin secret leaked"; exit 1; fi
+echo "   search__search called, result reached the worker, secret redacted"
+
+echo "OK"

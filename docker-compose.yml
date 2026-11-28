@@ -1,0 +1,59 @@
+# code418 in one container: core, HTTP API, web UI and all agent processes.
+#   cp .env.example .env   # set keys and the repos path
+#   docker compose up -d --build
+#   docker compose logs code418 | grep token=   # web UI link with the admin token
+#   docker compose exec code418 code418 repo add trading_helper /repos/trading_helper --verify "cargo test"
+services:
+  code418:
+    build:
+      context: .
+      # Host network so a proxy on 127.0.0.1 (HTTP_PROXY below) is reachable during the build.
+      network: host
+      args:
+        # Internal mirrors (optional): an apt proxy instead of deb.debian.org.
+        APT_DEBIAN: ${APT_DEBIAN:-http://deb.debian.org/debian}
+        APT_DEBIAN_SECURITY: ${APT_DEBIAN_SECURITY:-http://deb.debian.org/debian-security}
+        HTTP_PROXY: ${HTTP_PROXY:-}
+        HTTPS_PROXY: ${HTTPS_PROXY:-}
+        NO_PROXY: ${NO_PROXY:-}
+        http_proxy: ${http_proxy:-}
+        https_proxy: ${https_proxy:-}
+        no_proxy: ${no_proxy:-}
+    image: code418:latest
+    container_name: code418
+    restart: unless-stopped
+    # Run as your user so commits and files in the mounted repos are not owned by root.
+    user: "${UID:-1000}:${GID:-1000}"
+    ports:
+      - "${CODE418_PORT:-127.0.0.1:4180}:4180"
+    environment:
+      # Optional: the master key for secrets. Without it a key file is created in the volume on first start.
+      CODE418_MASTER_KEY: ${CODE418_MASTER_KEY:-}
+      # Provider keys can also be added later in the web UI (stored encrypted).
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      OPENROUTER_API_KEY: ${OPENROUTER_API_KEY:-}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      # Identity for the commits agents make.
+      GIT_AUTHOR_NAME: ${GIT_AUTHOR_NAME:-code418}
+      GIT_AUTHOR_EMAIL: ${GIT_AUTHOR_EMAIL:-code418@localhost}
+      GIT_COMMITTER_NAME: ${GIT_AUTHOR_NAME:-code418}
+      GIT_COMMITTER_EMAIL: ${GIT_AUTHOR_EMAIL:-code418@localhost}
+    volumes:
+      # Config, SQLite DB, sessions, worktrees, skills. A named volume keeps SQLite off /mnt/c on WSL.
+      - code418-data:/var/lib/code418
+      # Your repositories: add each with `code418 repo add <name> /repos/<dir>`.
+      - ${REPOS_DIR:-./repos}:/repos
+    # Local models on the host (Ollama, vLLM): use http://host.docker.internal:11434/v1 as the provider URL.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    healthcheck:
+      # A 401 from the API proves the core is serving; the static SPA shell would answer 200 even if it were not.
+      test: ["CMD-SHELL", "curl -s -o /dev/null -w '%{http_code}' http://127.0.0.1:4180/api/state | grep -q 401"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  code418-data:
