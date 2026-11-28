@@ -395,33 +395,29 @@ func (c *Core) Handler(webDir string) http.Handler {
 	})
 	api("GET /api/repos", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { writeJSON(w, 200, c.repoList()) })
 	api("PUT /api/repos/{name}", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
-		var b config.Repo
+		var b RepoInput
 		if err := decode(r, &b); err != nil {
 			fail(w, 400, err)
 			return
 		}
-		b.Path = config.ExpandHome(b.Path)
-		if st, err := os.Stat(filepath.Join(b.Path, ".git")); err != nil || st == nil {
-			fail(w, 400, fmt.Errorf("%s is not a git repository", b.Path))
-			return
-		}
 		name := r.PathValue("name")
-		err := c.UpdateConfig(func(cfg *config.Config) error {
-			cfg.Repos[name] = b
-			return nil
-		})
+		repo, hasToken, err := c.PutRepo(name, b)
 		if err != nil {
-			fail(w, 500, err)
+			fail(w, 400, err)
 			return
 		}
-		writeJSON(w, 200, repoInfo{name, b.Path, b.BaseBranch(), strPtr(b.Verify)})
+		writeJSON(w, 200, repoInfo{name, repo.Path, repo.BaseBranch(), repo.Remote, hasToken})
 	})
 	api("DELETE /api/repos/{name}", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
 		name := r.PathValue("name")
-		ok(w, c.UpdateConfig(func(cfg *config.Config) error {
+		err := c.UpdateConfig(func(cfg *config.Config) error {
 			delete(cfg.Repos, name)
 			return nil
-		}))
+		})
+		if err == nil {
+			_ = secrets.Delete(c.DB, "token", secrets.RepoScope(name))
+		}
+		ok(w, err)
 	})
 
 	// plugins (MCP servers) and the secrets they reference
@@ -469,7 +465,8 @@ func (c *Core) Handler(webDir string) http.Handler {
 		}
 		out := []secrets.Info{}
 		for _, s := range l {
-			if !strings.HasPrefix(s.Scope, "provider:") { // provider keys are managed on the providers tab
+			// Provider keys and repo PATs are managed by their own forms, not on the secrets tab.
+			if !strings.HasPrefix(s.Scope, "provider:") && !strings.HasPrefix(s.Scope, "repo:") {
 				out = append(out, s)
 			}
 		}
@@ -609,16 +606,18 @@ func TestProvider(cfg *config.Config, d *db.DB, name, model string) map[string]a
 }
 
 type repoInfo struct {
-	Name   string  `json:"name"`
-	Path   string  `json:"path"`
-	Base   string  `json:"base"`
-	Verify *string `json:"verify"`
+	Name     string `json:"name"`
+	Path     string `json:"path"`
+	Base     string `json:"base"`
+	Remote   string `json:"remote"`
+	HasToken bool   `json:"has_token"`
 }
 
 func (c *Core) repoList() []repoInfo {
 	out := []repoInfo{}
 	for n, r := range c.Config().Repos {
-		out = append(out, repoInfo{n, r.Path, r.BaseBranch(), strPtr(r.Verify)})
+		hasToken, _ := secrets.Exists(c.DB, "token", secrets.RepoScope(n))
+		out = append(out, repoInfo{n, r.Path, r.BaseBranch(), r.Remote, hasToken})
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out

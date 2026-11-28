@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
-	"os/exec"
 	"strconv"
 	"strings"
 	"time"
@@ -14,7 +13,6 @@ import (
 	"code418/internal/agent"
 	"code418/internal/config"
 	"code418/internal/db"
-	"code418/internal/envx"
 	"code418/internal/gitx"
 	"code418/internal/llm"
 	"code418/internal/secrets"
@@ -50,9 +48,6 @@ func (c *Core) handleCall(p *proc, m agent.Out) {
 	case "load_skill":
 		body, _, err := skills.Load(c.DB, s("name"), p.role)
 		c.reply(p, m.ID, body, err)
-	case "run_verify":
-		out, code := c.verify(t, p.workdir)
-		c.reply(p, m.ID, fmt.Sprintf("%s\n[exit %d]", out, code), nil)
 	case "ask_human":
 		var opts []string
 		raw, _ := in["options"].([]any)
@@ -101,46 +96,8 @@ func (c *Core) pause(p *proc, t *db.Task, callID string, q *db.Question) {
 	c.notify("question", t.Key, q.Text)
 }
 
-func (c *Core) verify(t *db.Task, dir string) (string, int) {
-	cmdline := c.Config().Repos[t.Repo].Verify
-	if cmdline == "" {
-		return "no verify command configured for this repo; rely on your own checks", 0
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
-	defer cancel()
-	cmd := exec.CommandContext(ctx, "bash", "-lc", cmdline)
-	cmd.Dir = dir
-	cmd.Env = envx.Safe()
-	var buf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &buf, &buf
-	err := cmd.Run()
-	code := 0
-	if ee, ok := err.(*exec.ExitError); ok {
-		code = ee.ExitCode()
-	} else if err != nil {
-		return err.Error(), 1
-	}
-	out := buf.String()
-	if len(out) > 8000 {
-		out = "…" + runeTail(out, 8000)
-	}
-	return out, code
-}
-
-// runeTail cuts a string to the last n bytes without splitting a UTF-8 rune.
-func runeTail(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	start := len(s) - n
-	for start < len(s) && (s[start]&0xc0) == 0x80 {
-		start++
-	}
-	return s[start:]
-}
-
-// finishWork: the worker says done. The core checks for real evidence (commits, green verify) before accepting.
-// The transition to review is conditional: a reaper kill during the verify must not resurrect the task.
+// finishWork: the worker says done. The core checks that the work is committed; the tests and the
+// evidence are the worker's own job, and the coordinator reads them in the report before approving.
 func (c *Core) finishWork(p *proc, t *db.Task, summary, evidence string) (string, error) {
 	repo := c.Config().Repos[t.Repo]
 	n, err := gitx.CommitsAhead(repo, p.workdir)
@@ -150,14 +107,11 @@ func (c *Core) finishWork(p *proc, t *db.Task, summary, evidence string) (string
 	if n == 0 {
 		return "", fmt.Errorf("no commits on the task branch: commit your work with git_commit before finish")
 	}
-	if out, code := c.verify(t, p.workdir); code != 0 {
-		return "", fmt.Errorf("verify failed (exit %d), fix it before finish:\n%s", code, out)
-	}
 	c.mu.Lock()
 	_, alive := c.procs[p.sess.ID]
 	c.mu.Unlock()
 	if !alive {
-		return "", fmt.Errorf("this session was stopped while verify ran; the task is back in the queue")
+		return "", fmt.Errorf("this session was stopped before finish could be accepted; the task is back in the queue")
 	}
 	ok, err := c.DB.SetTaskIf(t.ID, map[string]any{"state": "review", "last_report": "Worker report: " + summary + "\nEvidence: " + evidence}, "running")
 	if err != nil || !ok {
@@ -168,7 +122,7 @@ func (c *Core) finishWork(p *proc, t *db.Task, summary, evidence string) (string
 	return "accepted: the task goes to review", nil
 }
 
-// ReviewDiff is what the coordinator reads before deciding: the worker's report, the diff and a fresh verify run.
+// ReviewDiff is what the coordinator reads before deciding: the worker's report with its evidence and the diff.
 func (c *Core) ReviewDiff(key string) (string, error) {
 	t, err := c.DB.TaskByKey(key)
 	if err != nil {
@@ -185,14 +139,13 @@ func (c *Core) ReviewDiff(key string) (string, error) {
 	if len(diff) > 60000 {
 		diff = clipRunes(diff, 60000) + "\n… [diff truncated]"
 	}
-	out, code := c.verify(t, *t.Worktree)
 	var author string
 	_ = c.DB.QueryRow(`select model from sessions where task_id = ? and role = 'worker' order by created_at desc limit 1`, t.ID).Scan(&author)
-	return fmt.Sprintf("%s: %s\n\n%s\n\nAuthor model: %s\n%s\n\nVerify (exit %d):\n%s\n\nDiff against %s:\n%s",
-		t.Key, t.Title, t.Body, author, deref(t.LastReport), code, out, repo.BaseBranch(), diff), nil
+	return fmt.Sprintf("%s: %s\n\n%s\n\nAuthor model: %s\n\nWorker report and evidence:\n%s\n\nDiff against %s:\n%s",
+		t.Key, t.Title, t.Body, author, deref(t.LastReport), repo.BaseBranch(), diff), nil
 }
 
-// Decide: approve → verify again and merge; changes → back to the queue with the notes for a fresh worker.
+// Decide: approve → merge; changes → back to the queue with the notes for a fresh worker.
 func (c *Core) Decide(key string, approve bool, notes string) (string, error) {
 	t, err := c.DB.TaskByKey(key)
 	if err != nil {
@@ -203,10 +156,10 @@ func (c *Core) Decide(key string, approve bool, notes string) (string, error) {
 	}
 	repo := c.Config().Repos[t.Repo]
 	dir := *t.Worktree
-	c.mergeMu.Lock() // one verify+merge at a time; c.mu stays free so heartbeats and the reaper keep running
+	c.mergeMu.Lock() // one merge at a time; c.mu stays free so heartbeats and the reaper keep running
 	defer c.mergeMu.Unlock()
 	requeue := func(report string) {
-		// Only move a task that is still in review: an abort or a reaper requeue during verify must not be undone.
+		// Only move a task that is still in review: an abort or a reaper requeue must not be undone.
 		ok, err := c.DB.SetTaskIf(t.ID, map[string]any{"state": "queued", "last_report": report}, "review")
 		if err != nil || !ok {
 			return
@@ -218,12 +171,8 @@ func (c *Core) Decide(key string, approve bool, notes string) (string, error) {
 		c.event(&t.ID, coordSession, "review", "changes requested: "+notes)
 		return "changes requested: back to the queue", nil
 	}
-	if out, code := c.verify(t, dir); code != 0 {
-		requeue("Approved, but verify failed before merge:\n" + out)
-		c.event(&t.ID, coordSession, "error", "verify failed before merge: "+t.Key)
-		return "verify failed before merge: back to a worker", nil
-	}
-	sha, msg, err := gitx.Merge(repo, dir)
+	token, _, _ := secrets.Get(c.DB, "token", secrets.RepoScope(t.Repo))
+	sha, msg, err := gitx.Merge(repo, dir, token)
 	if err != nil {
 		requeue("Approved, but merge failed: " + err.Error())
 		c.event(&t.ID, coordSession, "error", "merge failed: "+err.Error())

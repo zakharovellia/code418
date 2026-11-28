@@ -178,10 +178,10 @@ let models: ModelsConfig = {
 };
 
 let repos: RepoInfo[] = [
-  { name: 'trading_helper', path: '/srv/repos/trading_helper', base: 'main', verify: 'cargo test --locked' },
-  { name: 'pi-code-fleet', path: '/srv/repos/pi-code-fleet', base: 'main', verify: 'bun test' },
-  { name: 'herdr-mux', path: '/srv/repos/herdr-mux', base: 'main', verify: 'cargo test' },
-  { name: 'infra-k3s', path: '/srv/repos/infra-k3s', base: 'master', verify: null },
+  { name: 'trading_helper', path: '/srv/repos/trading_helper', base: 'main', remote: 'https://github.com/acme/trading_helper.git', has_token: true },
+  { name: 'pi-code-fleet', path: '/srv/repos/pi-code-fleet', base: 'main', remote: 'https://github.com/acme/pi-code-fleet.git', has_token: true },
+  { name: 'herdr-mux', path: '/srv/repos/herdr-mux', base: 'main', remote: '', has_token: false },
+  { name: 'infra-k3s', path: '/srv/repos/infra-k3s', base: 'master', remote: 'https://gitlab.com/acme/infra-k3s.git', has_token: false },
 ];
 
 let plugins: Plugin[] = [
@@ -370,7 +370,14 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
   if (seg[0] === 'repos') {
     if (method === 'GET') return repos;
     if (method === 'PUT') {
-      const r: RepoInfo = { name: seg[1], path: String(b.path), base: String(b.base || 'main'), verify: (b.verify as string) || null };
+      const prev = repos.find(x => x.name === seg[1]);
+      const r: RepoInfo = {
+        name: seg[1],
+        path: String(b.path),
+        base: String(b.base || 'main'),
+        remote: String(b.remote || ''),
+        has_token: !!b.token || !!prev?.has_token,
+      };
       repos = [...repos.filter(x => x.name !== seg[1]), r];
       emitState();
       return r;

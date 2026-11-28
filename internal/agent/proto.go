@@ -1,6 +1,6 @@
 // Package agent is the runtime every subagent runs: model → tools → model, until finish.
 // It runs as a separate process (`code418 agent`) and talks to the core over stdin/stdout, one JSON object per line.
-// The agent never touches the DB; anything that needs state (questions, secrets, skills, verify, merge) is a core call.
+// The agent never touches the DB; anything that needs state (questions, secrets, skills, merge) is a core call.
 package agent
 
 import (
@@ -59,4 +59,4 @@ type In struct {
 	Text      string            `json:"text,omitempty"`
 }
 
-var WorkerTools = []string{"bash", "read_file", "write_file", "edit_file", "list_files", "grep", "git_diff", "git_commit", "run_verify", "load_skill", "ask_human", "request_secret", "finish"}
+var WorkerTools = []string{"bash", "read_file", "write_file", "edit_file", "list_files", "grep", "git_diff", "git_commit", "load_skill", "ask_human", "request_secret", "finish"}

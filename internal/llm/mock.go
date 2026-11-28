@@ -95,7 +95,7 @@ func mockCoordinator(r Request, call func(string, any) (*Response, error)) (*Res
 		case state == "review" && !did["get_diff "+key]:
 			return call("get_diff", map[string]any{"task_key": key})
 		case state == "review" && !did["review_task "+key]:
-			return call("review_task", map[string]any{"task_key": key, "verdict": "approve", "notes": "mock coordinator: diff and verify look fine"})
+			return call("review_task", map[string]any{"task_key": key, "verdict": "approve", "notes": "mock coordinator: diff and report look fine"})
 		case state == "queued" && !did["request_worker "+key] && free > 0:
 			free--
 			return call("request_worker", map[string]any{"task_key": key, "brief": title})

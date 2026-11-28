@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # End-to-end check with the mock provider: no network, no API keys.
-# Covers: task via API → worker → coordinator review (other model family) → verify → auto-merge; ask_human pause/resume; secret request,
-# encrypted storage, env injection and redaction.
+# Covers: task via API → worker → coordinator review (other model family) → auto-merge; ask_human pause/resume; secret request,
+# encrypted storage, env injection and redaction; repo creation; MCP plugin.
 set -euo pipefail
 BIN=${BIN:-/tmp/code418-bin}
 export CODE418_HOME=$(mktemp -d)
@@ -17,7 +17,7 @@ cat > "$CODE418_HOME/config/config.json" <<EOF
 { "http": {"host": "127.0.0.1", "port": $PORT}, "slots": 2, "lease_ttl_sec": 8, "max_steps": 20,
   "coordinator": {"mode": "llm"},
   "models": {"coordinator": ["mock/coord"], "worker": ["mock/coord", "mock/alpha"]},
-  "repos": {"demo": {"path": "$REPO", "base": "main", "verify": "test -f MOCK.md"}} }
+  "repos": {"demo": {"path": "$REPO", "base": "main"}} }
 EOF
 
 $BIN serve > "$CODE418_HOME/serve.log" 2>&1 &
@@ -97,5 +97,13 @@ echo "$L" | grep -q '^tool search__search' || { echo "FAIL: worker did not call 
 echo "$L" | grep -q 'results for golang mcp.*key=\[secret:plugin:stub_key\]' || { echo "FAIL: plugin output missing or not redacted"; echo "$L" | grep -i search; exit 1; }
 if grep -rq "stub-SECRET-987" "$CODE418_HOME/data" "$CODE418_HOME/config" "$CODE418_HOME/serve.log" 2>/dev/null; then echo "FAIL: plugin secret leaked"; exit 1; fi
 echo "   search__search called, result reached the worker, secret redacted"
+
+echo "7) repo creation: PUT /api/repos with a missing path git-inits it"
+NEW=$CODE418_HOME/newrepo
+curl "${H[@]}" -X PUT "$U/api/repos/created" -d "{\"path\":\"$NEW\",\"base\":\"main\"}" > /dev/null
+git -C "$NEW" rev-parse --verify main > /dev/null 2>&1 || { echo "FAIL: base branch not created"; exit 1; }
+curl "${H[@]}" "$U/api/repos" | grep -q '"name":"created"' || { echo "FAIL: created repo not listed"; exit 1; }
+curl "${H[@]}" -X DELETE "$U/api/repos/created" > /dev/null
+echo "   created and removed $NEW"
 
 echo "OK"

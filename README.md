@@ -29,8 +29,10 @@ bin/code418 provider test mybox Qwen/Qwen3-32B
 bin/code418 models set coordinator anthropic/claude-opus-5-5
 bin/code418 models set worker openrouter/z-ai/glm-4.6,openrouter/deepseek/deepseek-chat,openrouter/google/gemini-2.5-pro
 
-# 3. Репозиторий и команда, которая доказывает правку (её гоняет ядро перед ревью и перед мерджем).
-bin/code418 repo add trading_helper ~/code/trading_helper --base main --verify "cargo test --locked"
+# 3. Репозиторий. Если пути нет, с --remote ядро склонирует его, без ссылки сделает git init.
+#    PAT для приватного GitHub/GitLab спрашивается скрыто и хранится зашифрованным.
+bin/code418 repo add trading_helper ~/code/trading_helper --base main
+bin/code418 repo add private ~/code/private --remote https://github.com/you/private.git --token
 
 # 4. Сервер. В консоли будет ссылка с токеном для веб-интерфейса.
 bin/code418 serve
@@ -53,6 +55,8 @@ docker compose logs code418 | grep token=   # ссылка на веб-инте�
 `.env` не обязателен: ключи и модели добавляются в веб-интерфейсе. Скопируйте `.env.example` в `.env`, чтобы задать ключи, каталог репозиториев, UID/GID или порт до первого запуска.
 
 Контейнер хранит конфиг, базу, сессии и worktree в томе `code418-data`. Каталог тома принадлежит UID/GID 1000; если ваш пользователь другой, выполните `docker compose run --rm --user root code418 chown -R "$UID:$GID" /var/lib/code418` один раз после первого запуска.
+
+Репозитории добавляются на вкладке PROVIDERS. Путь указывается внутри контейнера (`/repos/...`), для приватного репозитория рядом есть поля ссылки и PAT: если пути ещё нет, code418 склонирует его по ссылке, а без ссылки сделает `git init`.
 
 Сборка за прокси или с внутренним Debian-зеркалом:
 

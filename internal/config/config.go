@@ -23,7 +23,7 @@ type Provider struct {
 type Repo struct {
 	Path   string `json:"path"`
 	Base   string `json:"base,omitempty"`
-	Verify string `json:"verify,omitempty"` // command that proves a change, run by the core in the worktree
+	Remote string `json:"remote,omitempty"` // clone/push URL; a PAT for it lives encrypted in secrets
 }
 
 func (r Repo) BaseBranch() string {

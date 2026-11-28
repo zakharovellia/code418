@@ -95,7 +95,7 @@ interface ProviderInfo {
   extra: Record<string, unknown> | null;
 }
 
-interface RepoInfo { name: string; path: string; base: string; verify: string | null }
+interface RepoInfo { name: string; path: string; base: string; remote: string; has_token: boolean }
 
 interface Plugin {                    // MCP-сервер, чьи инструменты получают агенты указанных ролей
   name: string;
@@ -152,5 +152,5 @@ type ModelsConfig = Record<Role, string[]>;   // ref "<provider>/<model>", от 
 | `PUT /api/secrets/:name` | `{scope?, value}` | `{}`. `scope` по умолчанию `global` |
 | `DELETE /api/secrets/:name?scope=` | | `{}` |
 | `GET /api/repos` | | `RepoInfo[]` |
-| `PUT /api/repos/:name` | `{path, base?, verify?}` | `RepoInfo` |
+| `PUT /api/repos/:name` | `{path, base?, remote?, token?}` | `RepoInfo`. Нет пути: с `remote` ядро клонирует репозиторий, без него делает `git init` с пустым базовым коммитом. `token` (GitHub/GitLab PAT) шифруется и используется для clone и push; пустой сохраняет прежний |
 | `DELETE /api/repos/:name` | | `{}` |

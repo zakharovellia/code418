@@ -9,6 +9,7 @@ import (
 
 	"code418/internal/config"
 	"code418/internal/db"
+	"code418/internal/gitx"
 	"code418/internal/llm"
 	"code418/internal/plugins"
 	"code418/internal/secrets"
@@ -145,6 +146,47 @@ func TestCoordinatorPluginPool(t *testing.T) {
 	out, err := pool.Call(context.Background(), "web__search", []byte(`{"query":"x"}`))
 	if err != nil || !strings.Contains(out, "results for x") || strings.Contains(out, "s3cr3t-value") {
 		t.Fatalf("out %q err %v", out, err)
+	}
+}
+
+func TestPutRepoCreatesAndStoresToken(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	path := filepath.Join(t.TempDir(), "fresh")
+	repo, hasToken, err := c.PutRepo("fresh", RepoInput{Path: path, Base: "main"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hasToken || repo.Path != path || repo.BaseBranch() != "main" {
+		t.Fatalf("repo %+v hasToken %v", repo, hasToken)
+	}
+	if _, err := os.Stat(filepath.Join(path, ".git")); err != nil {
+		t.Fatalf("git init did not create a repository: %v", err)
+	}
+	if _, err := gitx.Git(path, "rev-parse", "--verify", "main"); err != nil {
+		t.Fatalf("base branch missing: %v", err)
+	}
+
+	remote := "https://github.com/acme/fresh.git"
+	repo, hasToken, err = c.PutRepo("fresh", RepoInput{Path: path, Base: "main", Remote: remote, Token: "pat-value"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !hasToken || repo.Remote != remote {
+		t.Fatalf("repo %+v hasToken %v", repo, hasToken)
+	}
+	if got, ok, err := secrets.Get(d, "token", secrets.RepoScope("fresh")); err != nil || !ok || got != "pat-value" {
+		t.Fatalf("stored token %q ok %v err %v", got, ok, err)
+	}
+	if origin, err := gitx.Git(path, "remote", "get-url", "origin"); err != nil || origin != remote {
+		t.Fatalf("origin %q err %v", origin, err)
+	}
+
+	busy := filepath.Join(t.TempDir(), "busy")
+	_ = os.MkdirAll(busy, 0o700)
+	_ = os.WriteFile(filepath.Join(busy, "keep.txt"), []byte("x"), 0o600)
+	if _, _, err := c.PutRepo("busy", RepoInput{Path: busy}); err == nil {
+		t.Fatal("a non-empty non-git directory must be rejected")
 	}
 }
 

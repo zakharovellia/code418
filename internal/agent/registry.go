@@ -158,7 +158,6 @@ var builtins = map[string]Tool{
 		}},
 
 	// core-side
-	"run_verify": {Core: true, Def: def("run_verify", "Run the repository's configured verify command (tests/lint) in the worktree and return its output and exit code.", obj(map[string]any{}))},
 	"load_skill": {Core: true, Def: def("load_skill", "Load the full instructions of a skill from your catalog by name. Do this before following a skill.", obj(map[string]any{"name": str}, "name"))},
 	"ask_human": {Core: true, Def: def("ask_human", "Ask the operator one decision you must not make yourself (irreversible, architecture, external APIs, schema, money). You will be paused until they answer.",
 		obj(map[string]any{"question": str, "options": map[string]any{"type": "array", "items": str}, "recommendation": str}, "question", "options"))},

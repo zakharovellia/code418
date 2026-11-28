@@ -55,8 +55,11 @@ func aead() (cipher.AEAD, error) {
 	return cipher.NewGCM(blk)
 }
 
-// Scopes: "global", "task:<id>", "provider:<name>".
+// Scopes: "global", "task:<id>", "provider:<name>", "plugin:<name>", "repo:<name>".
 func TaskScope(id int64) string { return fmt.Sprintf("task:%d", id) }
+
+// RepoScope holds the PAT used to clone and push one repository.
+func RepoScope(name string) string { return "repo:" + name }
 
 func Put(d *db.DB, name, scope, value string, ttlSec int64) error {
 	g, err := aead()
@@ -134,6 +137,13 @@ func List(d *db.DB) ([]Info, error) {
 func Delete(d *db.DB, name, scope string) error {
 	_, err := d.Exec(`delete from secrets where name = ? and scope = ?`, name, scope)
 	return err
+}
+
+// Exists reports whether a secret is stored, without decrypting its value.
+func Exists(d *db.DB, name, scope string) (bool, error) {
+	var n int
+	err := d.QueryRow(`select count(*) from secrets where name = ? and scope = ?`, name, scope).Scan(&n)
+	return n > 0, err
 }
 
 var HandleRE = regexp.MustCompile(`\{\{secret:([A-Za-z0-9_.-]+)\}\}`)

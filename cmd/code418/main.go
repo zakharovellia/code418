@@ -35,7 +35,8 @@ const usage = `code418 — agent coordinator
   serve [--web DIR] [--addr HOST:PORT]      run the core, HTTP API and web UI (CODE418_ADDR also sets the address)
   task add <repo> <title> [--body B] [--priority N] [--budget USD]
   task list
-  repo add <name> <path> [--base main] [--verify "go test ./..."] | list | rm <name>
+  repo add <name> <path> [--base main] [--remote URL] [--token] | list | rm <name>
+                                            missing path is cloned from --remote or git-initialized
   provider add <name> [--kind openai|anthropic] [--url URL] [--key] [--key-env VAR] [--extra JSON]
   provider list | test <name> <model> | models <name> | rm <name>
   models show | set <role> <ref,ref,...>    refs look like <provider>/<model>, weakest first
@@ -70,7 +71,7 @@ func main() {
 	case "task":
 		taskCmd(cfg, d, args)
 	case "repo":
-		repoCmd(cfg, args)
+		repoCmd(cfg, d, args)
 	case "provider":
 		providerCmd(cfg, d, args)
 	case "models":
@@ -201,28 +202,26 @@ func taskCmd(cfg *config.Config, d *db.DB, args []string) {
 	}
 }
 
-func repoCmd(cfg *config.Config, args []string) {
+func repoCmd(cfg *config.Config, d *db.DB, args []string) {
 	need(args, 1, "repo add|list|rm")
 	switch args[0] {
 	case "add":
 		fs := flag.NewFlagSet("repo", flag.ExitOnError)
 		base := fs.String("base", "main", "")
-		verify := fs.String("verify", "", "")
+		remote := fs.String("remote", "", "")
+		token := fs.Bool("token", false, "prompt for a GitHub/GitLab PAT (stored encrypted)")
 		pos := flags(args[1:], fs)
 		need(pos, 2, "repo add <name> <path>")
-		p, _ := filepath.Abs(config.ExpandHome(pos[1]))
-		if _, err := os.Stat(filepath.Join(p, ".git")); err != nil {
-			check(fmt.Errorf("%s is not a git repository", p))
+		tok := ""
+		if *token {
+			tok = readSecret("PAT for " + pos[0] + ": ")
 		}
-		_, err := config.Mutate(func(c *config.Config) error {
-			c.Repos[pos[0]] = config.Repo{Path: p, Base: *base, Verify: *verify}
-			return nil
-		})
+		repo, _, err := core.New(cfg, d).PutRepo(pos[0], core.RepoInput{Path: pos[1], Base: *base, Remote: *remote, Token: tok})
 		check(err)
-		fmt.Println("added", pos[0], "→", p, "(restart serve to pick it up)")
+		fmt.Println("added", pos[0], "→", repo.Path, "(restart serve to pick it up)")
 	case "list":
 		for n, r := range cfg.Repos {
-			fmt.Printf("%-16s %s  base=%s verify=%q\n", n, r.Path, r.BaseBranch(), r.Verify)
+			fmt.Printf("%-16s %s  base=%s remote=%s\n", n, r.Path, r.BaseBranch(), orDash(r.Remote))
 		}
 	case "rm":
 		need(args, 2, "repo rm <name>")
@@ -231,7 +230,15 @@ func repoCmd(cfg *config.Config, args []string) {
 			return nil
 		})
 		check(err)
+		_ = secrets.Delete(d, "token", secrets.RepoScope(args[1]))
 	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "-"
+	}
+	return s
 }
 
 // readSecret reads a line without echo when stdin is a terminal (stty), or plainly from a pipe.

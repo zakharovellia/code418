@@ -123,7 +123,15 @@ export interface RepoInfo {
   name: string;
   path: string;
   base: string;
-  verify: string | null;
+  remote: string;
+  has_token: boolean;
+}
+
+export interface RepoPut {
+  path: string;
+  base?: string;
+  remote?: string;
+  token?: string; // GitHub/GitLab PAT; empty keeps the stored one
 }
 
 export type ModelsConfig = Record<Role, string[]>;
@@ -297,8 +305,7 @@ export const api = {
   putModels: (m: ModelsConfig) => req<ModelsConfig>('PUT', '/api/models', m),
 
   repos: () => req<RepoInfo[]>('GET', '/api/repos'),
-  putRepo: (name: string, b: { path: string; base?: string; verify?: string }) =>
-    req<RepoInfo>('PUT', `/api/repos/${e(name)}`, b),
+  putRepo: (name: string, b: RepoPut) => req<RepoInfo>('PUT', `/api/repos/${e(name)}`, b),
   deleteRepo: (name: string) => req<Empty>('DELETE', `/api/repos/${e(name)}`),
 
   plugins: () => req<Plugin[]>('GET', '/api/plugins'),

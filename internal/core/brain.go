@@ -81,12 +81,12 @@ func first(s []string) string {
 	return s[0]
 }
 
-// rulesTurn has no model to read diffs: work that passed the core's checks (commits + green verify) is merged,
+// rulesTurn has no model to read diffs: work the worker finished (commits on the branch) is merged,
 // then free slots are filled from the queue by priority.
 func (c *Core) rulesTurn() {
 	review, _ := c.DB.Tasks(`where state = 'review' order by priority, id`)
 	for _, t := range review {
-		msg, err := c.Decide(t.Key, true, "rules mode: verify green, merged without a model review")
+		msg, err := c.Decide(t.Key, true, "rules mode: merged without a model review")
 		if err != nil {
 			c.event(&t.ID, coordSession, "error", "review: "+err.Error())
 		} else {
@@ -142,7 +142,7 @@ var coordTools = []llm.Tool{
 	{Name: "get_task_context", Description: "Full text of a task, its state, attempts and the last worker/review report.", InputSchema: obj(map[string]any{"task_key": str}, "task_key")},
 	{Name: "request_worker", Description: "Start a fresh worker on a queued task. brief must stand alone: goal, scope, how to verify, what to report. model is optional (<provider>/<model>); default follows the task's tier.",
 		InputSchema: obj(map[string]any{"task_key": str, "brief": str, "model": str}, "task_key", "brief")},
-	{Name: "get_diff", Description: "For a task in review: the worker's report, a fresh verify run and the full diff against the base branch.", InputSchema: obj(map[string]any{"task_key": str}, "task_key")},
+	{Name: "get_diff", Description: "For a task in review: the worker's report with its evidence and the full diff against the base branch.", InputSchema: obj(map[string]any{"task_key": str}, "task_key")},
 	{Name: "review_task", Description: "Decide on a task in review. approve → the core verifies again and merges; changes → back to the queue with your notes for a fresh worker. Request changes only for problems you can show (a failing command, a concrete bug in the diff), not for style.",
 		InputSchema: obj(map[string]any{"task_key": str, "verdict": map[string]any{"type": "string", "enum": []string{"approve", "changes"}}, "notes": str}, "task_key", "verdict", "notes")},
 	{Name: "split_task", Description: "Split a queued task into independent subtasks.",

@@ -357,8 +357,9 @@ function ModelsEditor({
 
 function ReposEditor({ showToast }: { showToast: ShowToast }) {
   const [repos, setRepos] = useState<RepoInfo[] | null>(null);
-  const [form, setForm] = useState({ name: '', path: '', base: '', verify: '' });
+  const [form, setForm] = useState({ name: '', path: '', base: '', remote: '', token: '' });
   const [busy, setBusy] = useState(false);
+  const editing = form.name;
 
   const load = () =>
     api
@@ -376,10 +377,11 @@ function ReposEditor({ showToast }: { showToast: ShowToast }) {
       await api.putRepo(form.name.trim(), {
         path: form.path.trim(),
         base: form.base.trim() || undefined,
-        verify: form.verify.trim() || undefined,
+        remote: form.remote.trim() || undefined,
+        token: form.token || undefined,
       });
       showToast(`репозиторий ${form.name} сохранён`);
-      setForm({ name: '', path: '', base: '', verify: '' });
+      setForm({ name: '', path: '', base: '', remote: '', token: '' });
       void load();
     } catch (er) {
       showToast(`PUT repo: ${(er as Error).message}`, true);
@@ -402,13 +404,18 @@ function ReposEditor({ showToast }: { showToast: ShowToast }) {
       <div className="grouphead">
         <span>РЕПОЗИТОРИИ</span>
       </div>
+      <p className="note">
+        Если пути нет, code418 создаст репозиторий: с ссылкой на GitHub/GitLab он склонирует его, без ссылки сделает
+        <code> git init</code> с пустым базовым коммитом. PAT хранится зашифрованным и используется для clone и push.
+      </p>
       <table className="tbl">
         <thead>
           <tr>
             <th>ИМЯ</th>
             <th>PATH</th>
             <th>BASE</th>
-            <th>VERIFY</th>
+            <th>REMOTE</th>
+            <th>PAT</th>
             <th className="r" />
           </tr>
         </thead>
@@ -418,13 +425,14 @@ function ReposEditor({ showToast }: { showToast: ShowToast }) {
               <td className="b">{r.name}</td>
               <td className="dimtext">{r.path}</td>
               <td className="dimtext">{r.base}</td>
-              <td className="dimtext">
-                <code>{r.verify ?? '—'}</code>
+              <td className="dimtext gist" title={r.remote}>
+                {r.remote || '—'}
               </td>
+              <td>{r.has_token ? <span className="green">● есть</span> : <span className="dimtext">○ нет</span>}</td>
               <td className="r nowrap">
                 <button
                   className="btn small"
-                  onClick={() => setForm({ name: r.name, path: r.path, base: r.base, verify: r.verify ?? '' })}
+                  onClick={() => setForm({ name: r.name, path: r.path, base: r.base, remote: r.remote, token: '' })}
                 >
                   изменить
                 </button>{' '}
@@ -440,9 +448,21 @@ function ReposEditor({ showToast }: { showToast: ShowToast }) {
         <input placeholder="имя" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} required />
         <input className="wide" placeholder="/путь/к/репо" value={form.path} onChange={e => setForm({ ...form, path: e.target.value })} required />
         <input placeholder="base (main)" value={form.base} onChange={e => setForm({ ...form, base: e.target.value })} />
-        <input className="wide" placeholder="verify: cargo test --locked" value={form.verify} onChange={e => setForm({ ...form, verify: e.target.value })} />
+        <input
+          className="wide"
+          placeholder="https://github.com/user/repo.git (необязательно)"
+          value={form.remote}
+          onChange={e => setForm({ ...form, remote: e.target.value })}
+        />
+        <input
+          type="password"
+          autoComplete="new-password"
+          placeholder={editing ? 'PAT: оставьте пустым, чтобы не менять' : 'PAT (необязательно)'}
+          value={form.token}
+          onChange={e => setForm({ ...form, token: e.target.value })}
+        />
         <button className="btn primary" disabled={busy || !form.name.trim() || !form.path.trim()}>
-          Сохранить
+          {busy ? '…' : 'Сохранить'}
         </button>
       </form>
     </section>

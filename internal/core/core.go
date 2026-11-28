@@ -239,8 +239,8 @@ func (c *Core) spawn(t *db.Task, role, modelRef, brief string, resume *db.Sessio
 		sid = c.newSessionID()
 	}
 	jsonl := filepath.Join(config.DataDir(), "sessions", sid+".jsonl")
-	taskBlock := fmt.Sprintf("Task %s in repo %s (base branch %s). Worktree: %s.\nVerify command: %s",
-		t.Key, t.Repo, repo.BaseBranch(), deref(t.Worktree), orNone(repo.Verify))
+	taskBlock := fmt.Sprintf("Task %s in repo %s (base branch %s). Worktree: %s.",
+		t.Key, t.Repo, repo.BaseBranch(), deref(t.Worktree))
 	system, err := prompts.Render(c.DB, role, map[string]string{"task": taskBlock})
 	if err != nil {
 		return nil, err
@@ -465,13 +465,6 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
-}
-
-func orNone(s string) string {
-	if s == "" {
-		return "(none configured)"
-	}
-	return s
 }
 
 // tokRing counts output tokens over the last minute for the THROUGHPUT metric.
