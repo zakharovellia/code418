@@ -3,6 +3,7 @@ package core
 import (
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -14,6 +15,14 @@ import (
 )
 
 var repoName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+
+// createErr adds a hint when the path is outside the writable volume (the usual Docker mistake).
+func createErr(path string, err error) error {
+	if errors.Is(err, fs.ErrPermission) {
+		return fmt.Errorf("cannot create %s: %w. In Docker the path must be inside the mounted volume, e.g. /repos/<name>", path, err)
+	}
+	return fmt.Errorf("cannot create %s: %w", path, err)
+}
 
 // RepoInput is what the UI, the CLI and PUT /api/repos send. Token is the GitHub/GitLab PAT; empty keeps
 // the stored one. Remote is the clone/push URL.
@@ -57,10 +66,10 @@ func (c *Core) PutRepo(name string, in RepoInput) (config.Repo, bool, error) {
 	case errors.Is(err, os.ErrNotExist):
 		if in.Remote != "" {
 			if err := gitx.Clone(in.Remote, in.Path, token); err != nil {
-				return config.Repo{}, false, err
+				return config.Repo{}, false, createErr(in.Path, err)
 			}
 		} else if err := gitx.Init(in.Path, base); err != nil {
-			return config.Repo{}, false, err
+			return config.Repo{}, false, createErr(in.Path, err)
 		}
 	case err != nil:
 		return config.Repo{}, false, err
@@ -73,7 +82,7 @@ func (c *Core) PutRepo(name string, in RepoInput) (config.Repo, bool, error) {
 				return config.Repo{}, false, fmt.Errorf("%s exists but is not a git repository", in.Path)
 			}
 			if err := gitx.Init(in.Path, base); err != nil {
-				return config.Repo{}, false, err
+				return config.Repo{}, false, createErr(in.Path, err)
 			}
 		}
 	}

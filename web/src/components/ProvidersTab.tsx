@@ -405,8 +405,10 @@ function ReposEditor({ showToast }: { showToast: ShowToast }) {
         <span>РЕПОЗИТОРИИ</span>
       </div>
       <p className="note">
-        Если пути нет, code418 создаст репозиторий: с ссылкой на GitHub/GitLab он склонирует его, без ссылки сделает
-        <code> git init</code> с пустым базовым коммитом. PAT хранится зашифрованным и используется для clone и push.
+        В Docker путь указывается внутри контейнера: каталог <code>/repos</code> смонтирован из <code>./repos</code> на
+        хосте. Если пути нет, code418 создаст репозиторий: с ссылкой на GitHub/GitLab он склонирует его, без ссылки
+        сделает <code>git init</code> с пустым базовым коммитом. PAT хранится зашифрованным и используется для clone и
+        push.
       </p>
       <table className="tbl">
         <thead>
@@ -446,7 +448,13 @@ function ReposEditor({ showToast }: { showToast: ShowToast }) {
       </table>
       <form className="formrow" onSubmit={save}>
         <input placeholder="имя" value={form.name} onChange={e => setForm({ ...form, name: e.target.value })} required />
-        <input className="wide" placeholder="/путь/к/репо" value={form.path} onChange={e => setForm({ ...form, path: e.target.value })} required />
+        <input
+          className="wide"
+          placeholder="/repos/имя (в Docker) или любой доступный путь"
+          value={form.path}
+          onChange={e => setForm({ ...form, path: e.target.value })}
+          required
+        />
         <input placeholder="base (main)" value={form.base} onChange={e => setForm({ ...form, base: e.target.value })} />
         <input
           className="wide"
