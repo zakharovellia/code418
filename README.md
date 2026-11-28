@@ -46,12 +46,23 @@ curl -H "authorization: Bearer $TOKEN" -d '{"repo":"trading_helper","title":"...
 ## Docker
 
 ```sh
-cp .env.example .env      # ключи, REPOS_DIR, UID/GID
 docker compose up -d --build
 docker compose logs code418 | grep token=   # ссылка на веб-интерфейс с админ-токеном
 ```
 
+`.env` не обязателен: ключи и модели добавляются в веб-интерфейсе. Скопируйте `.env.example` в `.env`, чтобы задать ключи, каталог репозиториев, UID/GID или порт до первого запуска.
+
 Контейнер хранит конфиг, базу, сессии и worktree в томе `code418-data`. Каталог тома принадлежит UID/GID 1000; если ваш пользователь другой, выполните `docker compose run --rm --user root code418 chown -R "$UID:$GID" /var/lib/code418` один раз после первого запуска.
+
+Сборка за прокси или с внутренним Debian-зеркалом:
+
+```sh
+HTTP_PROXY=http://host:3128 docker compose build \
+  --build-arg APT_DEBIAN=http://mirror/debian \
+  --build-arg APT_DEBIAN_SECURITY=http://mirror/debian-security
+```
+
+Модели на хосте (Ollama, vLLM) доступны из контейнера по адресу `http://host.docker.internal:11434/v1`. На Linux добавьте в сервис `extra_hosts: ["host.docker.internal:host-gateway"]`.
 
 ## Скиллы и промты
 
