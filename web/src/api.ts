@@ -139,6 +139,12 @@ export type ModelsConfig = Record<Role, string[]>;
 /** Request body fields per model ref, merged after the provider's `extra`. */
 export type ModelParams = Record<string, Record<string, unknown>>;
 
+/** Worker limits: steps per attempt and attempts per task, editable in the LIMITS tab. */
+export interface Limits {
+  max_steps: number;
+  max_attempts: number;
+}
+
 /** MCP server whose tools are given to agents of `roles` as "<plugin>__<tool>". */
 export interface Plugin {
   name: string;
@@ -308,6 +314,8 @@ export const api = {
   putModels: (m: ModelsConfig) => req<ModelsConfig>('PUT', '/api/models', m),
   modelParams: () => req<ModelParams>('GET', '/api/model-params'),
   putModelParams: (m: ModelParams) => req<ModelParams>('PUT', '/api/model-params', m),
+  limits: () => req<Limits>('GET', '/api/limits'),
+  putLimits: (l: Limits) => req<Limits>('PUT', '/api/limits', l),
 
   repos: () => req<RepoInfo[]>('GET', '/api/repos'),
   putRepo: (name: string, b: RepoPut) => req<RepoInfo>('PUT', `/api/repos/${e(name)}`, b),

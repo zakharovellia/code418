@@ -410,14 +410,19 @@ func (c *Core) onExit(p *proc) {
 	c.wake("agent_settled " + p.sess.ID + " " + status)
 }
 
-// failAttempt: 2 failures → stronger model, 3 → failed and to the human (rule from pstack). Caller holds c.mu.
+// failAttempt: a second failure escalates the model; when attempts reach max_attempts (config, default 5)
+// the task goes to failed and to the human. Caller holds c.mu.
 func (c *Core) failAttempt(t *db.Task, sessionID, reason string) {
 	attempts := t.Attempts + 1
+	limit := c.Config().MaxAttempts
+	if limit < 1 {
+		limit = 3
+	}
 	cols := map[string]any{"attempts": attempts, "last_report": reason, "state": "queued"}
-	if attempts >= 3 {
+	if attempts >= limit {
 		cols["state"] = "failed"
 		_, _ = c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: sessionID, Kind: "failed",
-			Text: fmt.Sprintf("%s failed 3 times. Last: %s", t.Key, reason), Options: []string{"retry", "leave failed"}})
+			Text: fmt.Sprintf("%s failed %d times. Last: %s", t.Key, attempts, reason), Options: []string{"retry", "leave failed"}})
 		c.notify("failed", t.Key, reason)
 	} else if attempts >= 2 && t.ModelTier+1 < len(c.WorkerModels()) {
 		cols["model_tier"] = t.ModelTier + 1

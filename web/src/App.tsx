@@ -21,10 +21,11 @@ import SkillsTab from './components/SkillsTab';
 import PromptsTab from './components/PromptsTab';
 import ProvidersTab from './components/ProvidersTab';
 import PluginsTab from './components/PluginsTab';
+import LimitsTab from './components/LimitsTab';
 import CommandLine, { type CmdMode } from './components/CommandLine';
 import TokenScreen from './components/TokenScreen';
 
-export type Tab = string; // 'main:0', 'main:1', …, 'agents', 'review', 'skills', 'plugins', 'prompts', 'providers'
+export type Tab = string; // 'main:0', 'main:1', …, 'agents', 'review', 'skills', 'plugins', 'prompts', 'providers', 'limits'
 export type Toast = { text: string; error?: boolean } | null;
 export default function App() {
   const [token, setTok] = useState<string | null>(() => initToken());
@@ -34,7 +35,7 @@ export default function App() {
   const [connected, setConnected] = useState(false);
   const [tab, setTab] = useState<Tab>(() => {
     const t = new URLSearchParams(window.location.search).get('tab');
-    return t && /^(main:\d+|agents|review|skills|plugins|prompts|providers)$/.test(t) ? t : 'main:0';
+    return t && /^(main:\d+|agents|review|skills|plugins|prompts|providers|limits)$/.test(t) ? t : 'main:0';
   });
   const [focused, setFocused] = useState<string | null>(null);
   const [zoom, setZoom] = useState(false);
@@ -151,7 +152,7 @@ export default function App() {
     if (n === 'main') return 'main:0';
     const m = n.match(/^main(\d+)$/);
     if (m) return `main:${Math.max(0, Number(m[1]) - 1)}`;
-    if (['agents', 'review', 'skills', 'plugins', 'prompts', 'providers'].includes(n)) return n;
+    if (['agents', 'review', 'skills', 'plugins', 'prompts', 'providers', 'limits'].includes(n)) return n;
     return null;
   };
 
@@ -225,7 +226,7 @@ export default function App() {
           return;
         case 'tab': {
           const t = tabByName(args.join(''));
-          if (!t) return showToast('usage: :tab main|main2|agents|review|skills|plugins|prompts|providers', true);
+          if (!t) return showToast('usage: :tab main|main2|agents|review|skills|plugins|prompts|providers|limits', true);
           setTab(t);
           return;
         }
@@ -307,7 +308,7 @@ export default function App() {
   })();
 
   const firstQuestion = questions[0];
-  const settingsTabs = ['skills', 'plugins', 'prompts', 'providers'];
+  const settingsTabs = ['limits', 'skills', 'plugins', 'prompts', 'providers'];
 
   return (
     <div className="app">
@@ -393,6 +394,7 @@ export default function App() {
             {tab === 'prompts' && <PromptsTab showToast={showToast} />}
             {tab === 'providers' && <ProvidersTab showToast={showToast} />}
             {tab === 'plugins' && <PluginsTab showToast={showToast} />}
+            {tab === 'limits' && <LimitsTab showToast={showToast} />}
           </div>
         </div>
       </div>

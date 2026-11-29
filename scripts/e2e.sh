@@ -14,7 +14,7 @@ git -C "$REPO" config user.email t@t && git -C "$REPO" config user.name t
 
 mkdir -p "$CODE418_HOME/config"
 cat > "$CODE418_HOME/config/config.json" <<EOF
-{ "http": {"host": "127.0.0.1", "port": $PORT}, "slots": 2, "lease_ttl_sec": 8, "max_steps": 20,
+{ "http": {"host": "127.0.0.1", "port": $PORT}, "slots": 2, "lease_ttl_sec": 8, "max_steps": 20, "max_attempts": 3,
   "coordinator": {"mode": "llm"},
   "models": {"coordinator": ["mock/coord"], "worker": ["mock/coord", "mock/alpha"]},
   "repos": {"demo": {"path": "$REPO", "base": "main"}} }
@@ -105,5 +105,12 @@ git -C "$NEW" rev-parse --verify main > /dev/null 2>&1 || { echo "FAIL: base bra
 curl "${H[@]}" "$U/api/repos" | grep -q '"name":"created"' || { echo "FAIL: created repo not listed"; exit 1; }
 curl "${H[@]}" -X DELETE "$U/api/repos/created" > /dev/null
 echo "   created and removed $NEW"
+
+echo "8) limits: read and update via the API"
+curl "${H[@]}" "$U/api/limits" | grep -q '"max_steps":20' || { echo "FAIL: limits read"; exit 1; }
+curl "${H[@]}" -X PUT "$U/api/limits" -d '{"max_steps":25,"max_attempts":4}' > /dev/null
+curl "${H[@]}" "$U/api/limits" | grep -q '"max_attempts":4' || { echo "FAIL: limits not updated"; exit 1; }
+grep -q '"max_steps": 25' "$CODE418_HOME/config/config.json" || { echo "FAIL: limits not persisted"; exit 1; }
+echo "   limits round-trip ok"
 
 echo "OK"

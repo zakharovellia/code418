@@ -417,6 +417,44 @@ func (c *Core) Handler(webDir string) http.Handler {
 		}
 		writeJSON(w, 200, c.Config().ModelParams)
 	})
+	// runtime limits of agent sessions; a change applies to sessions spawned after the save
+	api("GET /api/limits", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		writeJSON(w, 200, limitsOf(c.Config()))
+	})
+	api("PUT /api/limits", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		var b struct {
+			MaxSteps    *int `json:"max_steps"`
+			MaxAttempts *int `json:"max_attempts"`
+		}
+		if err := decode(r, &b); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		if b.MaxSteps == nil && b.MaxAttempts == nil {
+			fail(w, 400, errors.New("max_steps or max_attempts is required"))
+			return
+		}
+		err := c.UpdateConfig(func(cfg *config.Config) error {
+			if b.MaxSteps != nil {
+				if *b.MaxSteps < 1 || *b.MaxSteps > 10000 {
+					return fmt.Errorf("max_steps must be between 1 and 10000")
+				}
+				cfg.MaxSteps = *b.MaxSteps
+			}
+			if b.MaxAttempts != nil {
+				if *b.MaxAttempts < 1 || *b.MaxAttempts > 100 {
+					return fmt.Errorf("max_attempts must be between 1 and 100")
+				}
+				cfg.MaxAttempts = *b.MaxAttempts
+			}
+			return nil
+		})
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		writeJSON(w, 200, limitsOf(c.Config()))
+	})
 	api("GET /api/repos", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { writeJSON(w, 200, c.repoList()) })
 	api("PUT /api/repos/{name}", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
 		var b RepoInput
@@ -646,6 +684,15 @@ func (c *Core) repoList() []repoInfo {
 	}
 	sort.Slice(out, func(a, b int) bool { return out[a].Name < out[b].Name })
 	return out
+}
+
+type limitsInfo struct {
+	MaxSteps    int `json:"max_steps"`
+	MaxAttempts int `json:"max_attempts"`
+}
+
+func limitsOf(cfg *config.Config) limitsInfo {
+	return limitsInfo{MaxSteps: cfg.MaxSteps, MaxAttempts: cfg.MaxAttempts}
 }
 
 // ---- /api/state

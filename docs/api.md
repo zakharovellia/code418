@@ -116,6 +116,7 @@ interface SecretInfo { name: string; scope: string; expires_at: number | null } 
 
 type ModelsConfig = Record<Role, string[]>;   // ref "<provider>/<model>", от слабой к сильной; воркеры семейства координатора пропускаются
 type ModelParams = Record<string, Record<string, unknown>>;   // ref -> поля тела запроса, например {"reasoning": {"effort": "low"}}
+type Limits = { max_steps: number; max_attempts: number };   // шаги воркера на попытку и попыток на задачу
 ```
 
 ## Эндпоинты
@@ -147,6 +148,8 @@ type ModelParams = Record<string, Record<string, unknown>>;   // ref -> поля
 | `PUT /api/models` | `ModelsConfig` | `ModelsConfig` |
 | `GET /api/model-params` | | `ModelParams` |
 | `PUT /api/model-params` | `ModelParams` | `ModelParams`. По ключу-ref модели; значения подмешиваются в тело запроса после `extra` провайдера, так что могут переопределить `max_tokens`, `reasoning` и прочее |
+| `GET /api/limits` | | `Limits` |
+| `PUT /api/limits` | `{max_steps?, max_attempts?}` | `Limits`. Действует для сессий, запущенных после сохранения |
 | `GET /api/plugins` | | `Plugin[]` |
 | `PUT /api/plugins/:name` | `Plugin` без `name`. Ровно одно из `command` или `url`. Значение `"••••"` в env/headers оставляет сохранённое | `Plugin[]` |
 | `DELETE /api/plugins/:name` | | `{}` |

@@ -216,3 +216,37 @@ func TestRedactLongestFirst(t *testing.T) {
 		t.Fatalf("got %q", got)
 	}
 }
+
+func TestFailAttemptUsesConfigLimit(t *testing.T) {
+	d := testDB(t)
+	cfg := config.Default()
+	cfg.MaxAttempts = 2
+	c := New(cfg, d)
+	nt, _, err := d.InsertTask(db.NewTask{Repo: "r", Title: "x", ExternalID: "t-1", Source: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.failAttempt(nt, "s-test", "boom") // attempt 1 of 2: back to the queue
+	got, err := d.Task(nt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "queued" || got.Attempts != 1 {
+		t.Fatalf("attempt 1: state=%s attempts=%d", got.State, got.Attempts)
+	}
+	c.failAttempt(got, "s-test", "boom") // attempt 2 of 2: the limit → failed + question
+	got, err = d.Task(nt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != "failed" {
+		t.Fatalf("attempt 2: state=%s", got.State)
+	}
+	qs, err := d.Questions("where task_id = ? and state = 'open'", nt.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(qs) != 1 || !strings.Contains(qs[0].Text, "failed 2 times") {
+		t.Fatalf("question: %+v", qs)
+	}
+}

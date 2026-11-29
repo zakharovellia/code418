@@ -1,6 +1,7 @@
 // Fake backend for `?mock` — lets the UI be checked without the Go server.
 import type {
   Agent,
+  Limits,
   LogLine,
   ModelParams,
   ModelsConfig,
@@ -181,6 +182,8 @@ let models: ModelsConfig = {
 let modelParams: ModelParams = {
   'openrouter/z-ai/glm-5.3-flash': { reasoning: { effort: 'low' } },
 };
+
+let limits: Limits = { max_steps: 250, max_attempts: 5 };
 
 let repos: RepoInfo[] = [
   { name: 'trading_helper', path: '/srv/repos/trading_helper', base: 'main', remote: 'https://github.com/acme/trading_helper.git', has_token: true },
@@ -375,6 +378,10 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
   if (seg[0] === 'model-params') {
     if (method === 'PUT') modelParams = b as unknown as ModelParams;
     return modelParams;
+  }
+  if (seg[0] === 'limits') {
+    if (method === 'PUT') limits = { ...limits, ...(b as Partial<Limits>) };
+    return { ...limits };
   }
   if (seg[0] === 'repos') {
     if (method === 'GET') return repos;

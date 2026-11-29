@@ -55,7 +55,10 @@ type Config struct {
 	} `json:"http"`
 	Slots       int `json:"slots"`
 	LeaseTTLSec int `json:"lease_ttl_sec"`
+	// MaxSteps is the step budget of one worker attempt; MaxAttempts is how many failed attempts
+	// a task gets before it goes to failed and asks the human. Both are editable in the UI.
 	MaxSteps    int `json:"max_steps"`
+	MaxAttempts int `json:"max_attempts"`
 	Budget      struct {
 		TaskUSD float64 `json:"task_usd"`
 		DayUSD  float64 `json:"day_usd"`
@@ -79,7 +82,7 @@ type Config struct {
 func Default() *Config {
 	c := &Config{}
 	c.HTTP.Host, c.HTTP.Port = "127.0.0.1", 4180
-	c.Slots, c.LeaseTTLSec, c.MaxSteps = 4, 30, 80
+	c.Slots, c.LeaseTTLSec, c.MaxSteps, c.MaxAttempts = 4, 30, 250, 5
 	c.Budget.TaskUSD, c.Budget.DayUSD = 2, 25
 	c.Coordinator.Mode = "llm"
 	c.Providers = map[string]Provider{}
@@ -290,6 +293,12 @@ func (c *Config) Validate() error {
 		if _, _, err := SplitRef(ref); err != nil {
 			return fmt.Errorf("model_params: %w", err)
 		}
+	}
+	if c.MaxSteps < 1 {
+		return fmt.Errorf("max_steps must be at least 1")
+	}
+	if c.MaxAttempts < 1 {
+		return fmt.Errorf("max_attempts must be at least 1")
 	}
 	return nil
 }
