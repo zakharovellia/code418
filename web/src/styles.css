@@ -934,6 +934,16 @@ textarea::placeholder {
 .mrow input {
   flex: 1;
 }
+.paramedit {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 6px 8px;
+}
+.paramedit textarea {
+  width: 100%;
+  resize: vertical;
+}
 .rolecols {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));

@@ -48,12 +48,51 @@ type Request struct {
 	Messages  []Msg
 	Tools     []Tool
 	MaxTokens int
+	// Params are request body fields for this specific model, merged after the provider's Extra.
+	Params map[string]any
 }
 
 type Response struct {
 	Content []Block
 	In, Out int64
-	Stop    string
+	Stop    string // finish_reason as the provider reported it
+	// Reasoning is the length of the hidden reasoning text, when the provider returned it.
+	Reasoning int
+}
+
+// mergeParams layers per-model params over the provider's Extra; the per-model value wins.
+func mergeParams(extra, params map[string]any) map[string]any {
+	if len(extra) == 0 && len(params) == 0 {
+		return nil
+	}
+	out := make(map[string]any, len(extra)+len(params))
+	for k, v := range extra {
+		out[k] = v
+	}
+	for k, v := range params {
+		out[k] = v
+	}
+	return out
+}
+
+// reasoningLen counts the hidden reasoning in whatever field the provider used.
+func reasoningLen(msg map[string]any) int {
+	n := 0
+	for _, key := range []string{"reasoning", "reasoning_content"} {
+		if s, ok := msg[key].(string); ok {
+			n += len(s)
+		}
+	}
+	if parts, ok := msg["reasoning_details"].([]any); ok {
+		for _, p := range parts {
+			if m, ok := p.(map[string]any); ok {
+				if s, ok := m["text"].(string); ok {
+					n += len(s)
+				}
+			}
+		}
+	}
+	return n
 }
 
 type Provider interface {
@@ -265,7 +304,7 @@ func (a *anthropic) Chat(ctx context.Context, r Request) (*Response, error) {
 		body["tools"] = r.Tools
 	}
 	out, err := post(ctx, strings.TrimRight(a.s.BaseURL, "/")+"/v1/messages",
-		map[string]string{"x-api-key": a.s.APIKey, "anthropic-version": "2023-06-01"}, body, a.s.Extra)
+		map[string]string{"x-api-key": a.s.APIKey, "anthropic-version": "2023-06-01"}, body, mergeParams(a.s.Extra, r.Params))
 	if err != nil {
 		return nil, err
 	}
@@ -287,6 +326,8 @@ func (a *anthropic) Chat(ctx context.Context, r Request) (*Response, error) {
 				}
 			}
 			resp.Content = append(resp.Content, Block{Type: "tool_use", ID: fmt.Sprint(m["id"]), Name: fmt.Sprint(m["name"]), Input: in})
+		case "thinking":
+			resp.Reasoning += len(fmt.Sprint(m["thinking"]))
 		}
 	}
 	return resp, nil
@@ -312,7 +353,7 @@ func (o *openai) Chat(ctx context.Context, r Request) (*Response, error) {
 	if o.s.APIKey != "" {
 		h["authorization"] = "Bearer " + o.s.APIKey
 	}
-	out, err := post(ctx, strings.TrimRight(o.s.BaseURL, "/")+"/chat/completions", h, body, o.s.Extra)
+	out, err := post(ctx, strings.TrimRight(o.s.BaseURL, "/")+"/chat/completions", h, body, mergeParams(o.s.Extra, r.Params))
 	if err != nil {
 		return nil, err
 	}
@@ -327,6 +368,7 @@ func (o *openai) Chat(ctx context.Context, r Request) (*Response, error) {
 	ch, _ := choices[0].(map[string]any)
 	resp.Stop = fmt.Sprint(ch["finish_reason"])
 	msg, _ := ch["message"].(map[string]any)
+	resp.Reasoning = reasoningLen(msg)
 	switch c := msg["content"].(type) {
 	case string:
 		if c != "" {

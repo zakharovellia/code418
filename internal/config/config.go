@@ -63,12 +63,15 @@ type Config struct {
 	Coordinator struct {
 		Mode string `json:"mode"` // llm | rules
 	} `json:"coordinator"`
-	Providers map[string]Provider   `json:"providers"`
-	Models    map[string][]string   `json:"models"` // role -> refs "<provider>/<model>", weakest first
-	Prices    map[string][2]float64 `json:"prices"` // ref -> USD per 1M tokens [in, out]
-	Repos     map[string]Repo       `json:"repos"`
-	Plugins   map[string]Plugin     `json:"plugins"`
-	Notify    struct {
+	Providers map[string]Provider `json:"providers"`
+	Models    map[string][]string `json:"models"` // role -> refs "<provider>/<model>", weakest first
+	// ModelParams holds request body fields per model ref, merged after the provider's Extra.
+	// It carries things like {"reasoning": {"effort": "low"}} or a larger max_tokens.
+	ModelParams map[string]map[string]any `json:"model_params,omitempty"`
+	Prices      map[string][2]float64     `json:"prices"` // ref -> USD per 1M tokens [in, out]
+	Repos       map[string]Repo           `json:"repos"`
+	Plugins     map[string]Plugin         `json:"plugins"`
+	Notify      struct {
 		Webhook string `json:"webhook,omitempty"`
 	} `json:"notify"`
 }
@@ -85,6 +88,7 @@ func Default() *Config {
 		"coordinator": {"anthropic/claude-opus-5-5"},
 		"worker":      {"openrouter/z-ai/glm-4.6", "openrouter/deepseek/deepseek-chat", "openrouter/google/gemini-2.5-pro"},
 	}
+	c.ModelParams = map[string]map[string]any{}
 	c.Prices = map[string][2]float64{}
 	c.Repos = map[string]Repo{}
 	c.Plugins = map[string]Plugin{}
@@ -127,6 +131,10 @@ func (c *Config) Clone() *Config {
 	n.Models = make(map[string][]string, len(c.Models))
 	for k, v := range c.Models {
 		n.Models[k] = append([]string(nil), v...)
+	}
+	n.ModelParams = make(map[string]map[string]any, len(c.ModelParams))
+	for ref, params := range c.ModelParams {
+		n.ModelParams[ref] = cloneMap(params)
 	}
 	for k, p := range n.Plugins {
 		p.Args = append([]string(nil), p.Args...)
@@ -276,6 +284,11 @@ func (c *Config) Validate() error {
 			if _, _, err := SplitRef(ref); err != nil {
 				return fmt.Errorf("models.%s: %w", role, err)
 			}
+		}
+	}
+	for ref := range c.ModelParams {
+		if _, _, err := SplitRef(ref); err != nil {
+			return fmt.Errorf("model_params: %w", err)
 		}
 	}
 	return nil

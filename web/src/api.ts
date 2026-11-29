@@ -136,6 +136,9 @@ export interface RepoPut {
 
 export type ModelsConfig = Record<Role, string[]>;
 
+/** Request body fields per model ref, merged after the provider's `extra`. */
+export type ModelParams = Record<string, Record<string, unknown>>;
+
 /** MCP server whose tools are given to agents of `roles` as "<plugin>__<tool>". */
 export interface Plugin {
   name: string;
@@ -303,6 +306,8 @@ export const api = {
 
   models: () => req<ModelsConfig>('GET', '/api/models'),
   putModels: (m: ModelsConfig) => req<ModelsConfig>('PUT', '/api/models', m),
+  modelParams: () => req<ModelParams>('GET', '/api/model-params'),
+  putModelParams: (m: ModelParams) => req<ModelParams>('PUT', '/api/model-params', m),
 
   repos: () => req<RepoInfo[]>('GET', '/api/repos'),
   putRepo: (name: string, b: RepoPut) => req<RepoInfo>('PUT', `/api/repos/${e(name)}`, b),

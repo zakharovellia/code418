@@ -198,7 +198,7 @@ func (c *Core) llmTurn(ref string, events []string) error {
 	msgs := []llm.Msg{{Role: "user", Content: []llm.Block{{Type: "text", Text: "Handle the new events."}}}}
 	for step := 0; step < 12; step++ {
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		resp, err := prov.Chat(ctx, llm.Request{Model: model, System: system, Messages: msgs, Tools: tools})
+		resp, err := prov.Chat(ctx, llm.Request{Model: model, System: system, Messages: msgs, Tools: tools, Params: c.Config().ModelParams[ref]})
 		cancel()
 		if err != nil {
 			return err

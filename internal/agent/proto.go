@@ -28,8 +28,9 @@ type Init struct {
 	Tools        []string            `json:"tools"`      // built-in tool names for this role
 	Plugins      []*plugins.Resolved `json:"plugins"`    // MCP servers to start; their tools join the registry
 	MaxSteps     int                 `json:"max_steps"`
-	BudgetUSD    float64             `json:"budget_usd"` // what this session may still spend
-	Price        [2]float64          `json:"price"`      // USD per 1M tokens in/out
+	Params       map[string]any      `json:"params,omitempty"` // request body fields for this model
+	BudgetUSD    float64             `json:"budget_usd"`       // what this session may still spend
+	Price        [2]float64          `json:"price"`            // USD per 1M tokens in/out
 	JSONL        string              `json:"jsonl"`
 }
 

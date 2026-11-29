@@ -2,6 +2,7 @@
 import type {
   Agent,
   LogLine,
+  ModelParams,
   ModelsConfig,
   PromptInfo,
   Plugin,
@@ -175,6 +176,10 @@ let providers: ProviderInfo[] = [
 let models: ModelsConfig = {
   coordinator: ['deepseek/deepseek-v4.1-flash', 'anthropic/claude-sonnet-5'],
   worker: ['openrouter/z-ai/glm-5.3-flash', 'deepseek/deepseek-v4.1'],
+};
+
+let modelParams: ModelParams = {
+  'openrouter/z-ai/glm-5.3-flash': { reasoning: { effort: 'low' } },
 };
 
 let repos: RepoInfo[] = [
@@ -366,6 +371,10 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
   if (seg[0] === 'models') {
     if (method === 'PUT') models = b as unknown as ModelsConfig;
     return models;
+  }
+  if (seg[0] === 'model-params') {
+    if (method === 'PUT') modelParams = b as unknown as ModelParams;
+    return modelParams;
   }
   if (seg[0] === 'repos') {
     if (method === 'GET') return repos;

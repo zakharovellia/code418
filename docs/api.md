@@ -115,6 +115,7 @@ interface PluginTest { ok: boolean; ms: number; tools: { name: string; descripti
 interface SecretInfo { name: string; scope: string; expires_at: number | null }  // scope: "global" | "plugin:<name>" | "task:<id>"
 
 type ModelsConfig = Record<Role, string[]>;   // ref "<provider>/<model>", от слабой к сильной; воркеры семейства координатора пропускаются
+type ModelParams = Record<string, Record<string, unknown>>;   // ref -> поля тела запроса, например {"reasoning": {"effort": "low"}}
 ```
 
 ## Эндпоинты
@@ -144,6 +145,8 @@ type ModelsConfig = Record<Role, string[]>;   // ref "<provider>/<model>", от 
 | `GET /api/providers/:name/models` | | `string[]` (через `GET <base_url>/models`) |
 | `GET /api/models` | | `ModelsConfig` |
 | `PUT /api/models` | `ModelsConfig` | `ModelsConfig` |
+| `GET /api/model-params` | | `ModelParams` |
+| `PUT /api/model-params` | `ModelParams` | `ModelParams`. По ключу-ref модели; значения подмешиваются в тело запроса после `extra` провайдера, так что могут переопределить `max_tokens`, `reasoning` и прочее |
 | `GET /api/plugins` | | `Plugin[]` |
 | `PUT /api/plugins/:name` | `Plugin` без `name`. Ровно одно из `command` или `url`. Значение `"••••"` в env/headers оставляет сохранённое | `Plugin[]` |
 | `DELETE /api/plugins/:name` | | `{}` |

@@ -393,6 +393,30 @@ func (c *Core) Handler(webDir string) http.Handler {
 		}
 		writeJSON(w, 200, c.Config().Models)
 	})
+	api("GET /api/model-params", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		writeJSON(w, 200, c.Config().ModelParams)
+	})
+	api("PUT /api/model-params", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		var m map[string]map[string]any
+		if err := decode(r, &m); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		for ref, params := range m {
+			if _, _, err := llm.SplitRef(ref); err != nil {
+				fail(w, 400, fmt.Errorf("model_params: %w", err))
+				return
+			}
+			if params == nil {
+				m[ref] = map[string]any{}
+			}
+		}
+		if err := c.UpdateConfig(func(cfg *config.Config) error { cfg.ModelParams = m; return nil }); err != nil {
+			fail(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, c.Config().ModelParams)
+	})
 	api("GET /api/repos", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { writeJSON(w, 200, c.repoList()) })
 	api("PUT /api/repos/{name}", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
 		var b RepoInput
@@ -587,6 +611,7 @@ func TestProvider(cfg *config.Config, d *db.DB, name, model string) map[string]a
 			defer cancel()
 			var resp *llm.Response
 			resp, err = p.Chat(ctx, llm.Request{Model: m, System: "Reply with one short word.", MaxTokens: 32,
+				Params:   cfg.ModelParams[name+"/"+model],
 				Messages: []llm.Msg{{Role: "user", Content: []llm.Block{{Type: "text", Text: "ping"}}}}})
 			if err == nil {
 				for _, b := range resp.Content {

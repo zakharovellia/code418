@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { ROLES, api, type ModelsConfig, type ProviderInfo, type ProviderKind, type RepoInfo, type Role } from '../api';
+import { ROLES, api, type ModelParams, type ModelsConfig, type ProviderInfo, type ProviderKind, type RepoInfo, type Role } from '../api';
 import { Badge, ROLE_COLOR } from '../ui';
 
 type ShowToast = (t: string, err?: boolean) => void;
@@ -9,6 +9,7 @@ export default function ProvidersTab({ showToast }: { showToast: ShowToast }) {
   const [err, setErr] = useState<string | null>(null);
   const [editing, setEditing] = useState<ProviderInfo | 'new' | null>(null);
   const [models, setModels] = useState<ModelsConfig | null>(null);
+  const [params, setParams] = useState<ModelParams | null>(null);
 
   const load = async () => {
     try {
@@ -24,6 +25,10 @@ export default function ProvidersTab({ showToast }: { showToast: ShowToast }) {
       .models()
       .then(setModels)
       .catch(e => showToast(`GET /api/models: ${(e as Error).message}`, true));
+    api
+      .modelParams()
+      .then(setParams)
+      .catch(e => showToast(`GET /api/model-params: ${(e as Error).message}`, true));
   }, [showToast]);
 
   const remove = async (p: ProviderInfo) => {
@@ -96,7 +101,7 @@ export default function ProvidersTab({ showToast }: { showToast: ShowToast }) {
           onAddRef={addRef}
         />
       )}
-      <ModelsEditor models={models} setModels={setModels} showToast={showToast} />
+      <ModelsEditor models={models} setModels={setModels} params={params} setParams={setParams} showToast={showToast} />
       <ReposEditor showToast={showToast} />
     </div>
   );
@@ -267,14 +272,20 @@ function ProviderForm(p: {
 function ModelsEditor({
   models,
   setModels,
+  params,
+  setParams,
   showToast,
 }: {
   models: ModelsConfig | null;
   setModels: (f: (m: ModelsConfig | null) => ModelsConfig | null) => void;
+  params: ModelParams | null;
+  setParams: (f: (p: ModelParams | null) => ModelParams | null) => void;
   showToast: ShowToast;
 }) {
   const [adding, setAdding] = useState<Record<string, string>>({});
   const [busy, setBusy] = useState(false);
+  const [editing, setEditing] = useState<string | null>(null);
+  const [draft, setDraft] = useState('');
   if (!models) return null;
 
   const update = (r: Role, list: string[]) => setModels(m => (m ? { ...m, [r]: list } : m));
@@ -285,11 +296,36 @@ function ModelsEditor({
     [l[i], l[j]] = [l[j], l[i]];
     update(r, l);
   };
+  const hasParams = (ref: string) => !!params?.[ref] && Object.keys(params[ref]).length > 0;
+  const openParams = (ref: string) => {
+    setEditing(ref);
+    setDraft(JSON.stringify(params?.[ref] ?? {}, null, 2));
+  };
+  const saveParams = (ref: string) => {
+    try {
+      const v: unknown = draft.trim() ? JSON.parse(draft) : {};
+      if (!v || typeof v !== 'object' || Array.isArray(v)) throw new Error('нужен JSON-объект');
+      setParams(p => {
+        const n = { ...(p ?? {}) };
+        if (Object.keys(v as Record<string, unknown>).length === 0) delete n[ref];
+        else n[ref] = v as Record<string, unknown>;
+        return n;
+      });
+      setEditing(null);
+    } catch (e) {
+      showToast(`params ${ref}: ${(e as Error).message}`, true);
+    }
+  };
   const save = async () => {
     setBusy(true);
     try {
       const saved = await api.putModels(models);
+      // Drop params of refs that are no longer in any role ladder.
+      const refs = new Set(Object.values(models).flat());
+      const kept = Object.fromEntries(Object.entries(params ?? {}).filter(([ref]) => refs.has(ref)));
+      const savedParams = await api.putModelParams(kept);
       setModels(() => saved);
+      setParams(() => savedParams);
       showToast('модели ролей сохранены');
     } catch (e) {
       showToast(`PUT /api/models: ${(e as Error).message}`, true);
@@ -309,7 +345,9 @@ function ModelsEditor({
       <p className="note">
         Координатор эскалирует по списку: после 2 неудач берёт следующую (сильнее) модель. Ревью делает
         координатор, поэтому воркеры всегда запускаются на модели <b className="amber">другого семейства</b>: модели
-        семейства координатора из списка воркеров пропускаются.
+        семейства координатора из списка воркеров пропускаются. Кнопка <code>json</code> открывает параметры запроса для
+        конкретной модели, например <code>{'{"reasoning": {"effort": "low"}}'}</code>; они подмешиваются в тело запроса
+        после <code>extra</code> провайдера.
       </p>
       <div className="rolecols">
         {ROLES.map(r => (
@@ -318,20 +356,42 @@ function ModelsEditor({
               {r.toUpperCase()}
             </div>
             {models[r].map((ref, i) => (
-              <div key={ref} className="mrow">
-                <span className="dimtext">{i + 1}</span>
-                <span className="ell">{ref}</span>
-                <span className="nowrap">
-                  <button className="btn small" onClick={() => move(r, i, -1)} disabled={i === 0}>
-                    ↑
-                  </button>
-                  <button className="btn small" onClick={() => move(r, i, 1)} disabled={i === models[r].length - 1}>
-                    ↓
-                  </button>
-                  <button className="btn small danger" onClick={() => update(r, models[r].filter((_, j) => j !== i))}>
-                    ×
-                  </button>
-                </span>
+              <div key={ref}>
+                <div className="mrow">
+                  <span className="dimtext">{i + 1}</span>
+                  <span className="ell">{ref}</span>
+                  <span className="nowrap">
+                    <button
+                      className={`btn small ${hasParams(ref) ? 'primary' : ''}`}
+                      title="Параметры запроса (JSON)"
+                      onClick={() => openParams(ref)}
+                    >
+                      json
+                    </button>
+                    <button className="btn small" onClick={() => move(r, i, -1)} disabled={i === 0}>
+                      ↑
+                    </button>
+                    <button className="btn small" onClick={() => move(r, i, 1)} disabled={i === models[r].length - 1}>
+                      ↓
+                    </button>
+                    <button className="btn small danger" onClick={() => update(r, models[r].filter((_, j) => j !== i))}>
+                      ×
+                    </button>
+                  </span>
+                </div>
+                {editing === ref && (
+                  <div className="paramedit">
+                    <textarea className="code" rows={4} spellCheck={false} value={draft} onChange={e => setDraft(e.target.value)} />
+                    <span className="nowrap">
+                      <button className="btn small primary" onClick={() => saveParams(ref)}>
+                        OK
+                      </button>{' '}
+                      <button className="btn small" onClick={() => setEditing(null)}>
+                        отмена
+                      </button>
+                    </span>
+                  </div>
+                )}
               </div>
             ))}
             <form

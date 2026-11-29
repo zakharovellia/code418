@@ -254,7 +254,7 @@ func (a *Agent) run() string {
 			}
 			return "failed"
 		}
-		resp, err := a.provider.Chat(ctx, llm.Request{Model: a.init.Model, System: a.init.System, Messages: msgs, Tools: a.defs})
+		resp, err := a.provider.Chat(ctx, llm.Request{Model: a.init.Model, System: a.init.System, Messages: msgs, Tools: a.defs, Params: a.init.Params})
 		if err != nil {
 			if ctx.Err() != nil {
 				return "aborted"
@@ -266,6 +266,9 @@ func (a *Agent) run() string {
 		a.spent += cost
 		a.send(Out{T: "usage", In: resp.In, OutTok: resp.Out, Cost: cost})
 		if len(resp.Content) == 0 {
+			// Reasoning models spend output tokens on hidden thinking; when max_tokens runs out first,
+			// the call succeeds with no content. Name the cause instead of leaving an empty line.
+			a.log("hint", fmt.Sprintf("empty response: finish_reason=%s reasoning=%d chars, in=%d out=%d tokens; asking the model to continue", resp.Stop, resp.Reasoning, resp.In, resp.Out))
 			resp.Content = []llm.Block{{Type: "text", Text: "(empty response)"}}
 		}
 		msgs = append(msgs, llm.Msg{Role: "assistant", Content: resp.Content})

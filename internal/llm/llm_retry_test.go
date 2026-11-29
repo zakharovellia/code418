@@ -2,6 +2,7 @@ package llm
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -120,6 +121,50 @@ func TestPostRetriesMalformedSuccess(t *testing.T) {
 
 	if _, err := post(context.Background(), srv.URL, nil, map[string]any{}, nil); err != nil {
 		t.Fatalf("expected a retry on garbage body, got %v", err)
+	}
+}
+
+// Per-model params must win over the provider's Extra, so a model can lower reasoning effort
+// without changing every other model on the same provider.
+func TestRequestParamsOverrideProviderExtra(t *testing.T) {
+	var body map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		_, _ = w.Write([]byte(`{"choices":[{"message":{"content":"ok"}}]}`))
+	}))
+	defer srv.Close()
+	p := &openai{s: Spec{Kind: "openai", BaseURL: srv.URL, Extra: map[string]any{"max_tokens": 100, "temperature": 0.5}}}
+	if _, err := p.Chat(context.Background(), Request{Model: "m", Params: map[string]any{"max_tokens": 200}}); err != nil {
+		t.Fatal(err)
+	}
+	if body["max_tokens"] != float64(200) {
+		t.Fatalf("max_tokens=%v, want the per-model 200", body["max_tokens"])
+	}
+	if body["temperature"] != 0.5 {
+		t.Fatalf("temperature=%v, want the provider extra 0.5", body["temperature"])
+	}
+}
+
+// A reasoning model that runs out of output budget returns an empty content and puts its thinking
+// into a separate field; the adapter must keep both the finish reason and the reasoning length.
+func TestEmptyContentKeepsFinishReasonAndReasoning(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`{"choices":[{"finish_reason":"length","message":{"content":"","reasoning":"think think think"}}]}`))
+	}))
+	defer srv.Close()
+	p := &openai{s: Spec{Kind: "openai", BaseURL: srv.URL}}
+	resp, err := p.Chat(context.Background(), Request{Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.Content) != 0 {
+		t.Fatalf("content=%v, want empty", resp.Content)
+	}
+	if resp.Stop != "length" {
+		t.Fatalf("stop=%q, want length", resp.Stop)
+	}
+	if resp.Reasoning != len("think think think") {
+		t.Fatalf("reasoning=%d, want %d", resp.Reasoning, len("think think think"))
 	}
 }
 
