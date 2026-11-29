@@ -292,12 +292,15 @@ func (a *Agent) run() string {
 			results = append(results, res)
 		}
 		if calls == 0 {
+			// Count a run of empty responses, not the session total: weak models return no content
+			// now and then even in a healthy long session, and only a streak means the model is stuck.
 			if nudges++; nudges > 3 {
-				a.log("error", "model stopped calling tools")
+				a.log("error", fmt.Sprintf("model stopped calling tools: %d responses in a row without a tool call", nudges))
 				return "failed"
 			}
 			msgs = append(msgs, llm.Msg{Role: "user", Content: []llm.Block{{Type: "text", Text: "Continue with your tools. When the work is complete, call finish."}}})
 		} else {
+			nudges = 0
 			msgs = append(msgs, llm.Msg{Role: "user", Content: results})
 		}
 		a.appendRecord(record{Msg: &msgs[len(msgs)-1]})

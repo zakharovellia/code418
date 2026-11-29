@@ -10,7 +10,8 @@ import (
 
 // Mock is a scripted provider for tests and dry runs. Behaviour depends on the "ROLE:" line in the system prompt.
 // Brief markers: "[ask]" makes the worker ask the human first; "[secret]" makes it request and use a secret;
-// "[search]" calls a plugin tool named *__search; "[fail]" makes the worker finish without committing anything, so verification fails; "[slow]" runs a long command.
+// "[search]" calls a plugin tool named *__search; "[fail]" makes the worker finish without committing anything, so verification fails; "[slow]" runs a long command;
+// "[flaky]" interleaves empty responses with reading the worktree; "[stall]" returns empty responses forever.
 type Mock struct{}
 
 var roleRE = regexp.MustCompile(`ROLE: (\w+)`)
@@ -60,6 +61,22 @@ func (Mock) Chat(_ context.Context, r Request) (*Response, error) {
 		return call("finish", map[string]any{"summary": "no search tool available", "evidence": "none"})
 	case strings.Contains(brief, "[slow]") && !done["bash"]:
 		return call("bash", map[string]any{"command": "sleep 120"})
+	case strings.Contains(brief, "[stall]"):
+		return &Response{In: 100, Stop: "stop"}, nil
+	case strings.Contains(brief, "[flaky]"):
+		turns := 0
+		for _, m := range r.Messages {
+			if m.Role == "assistant" {
+				turns++
+			}
+		}
+		if turns >= 9 {
+			return call("finish", map[string]any{"summary": "flaky run done", "evidence": "mock"})
+		}
+		if turns%2 == 1 {
+			return &Response{In: 100, Stop: "stop"}, nil
+		}
+		return call("list_files", map[string]any{"path": "."})
 	case strings.Contains(brief, "[fail]"):
 		return call("finish", map[string]any{"summary": "gave up", "evidence": "none"})
 	case !done["write_file"]:
