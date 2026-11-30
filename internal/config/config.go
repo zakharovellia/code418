@@ -71,10 +71,14 @@ type Config struct {
 	// ModelParams holds request body fields per model ref, merged after the provider's Extra.
 	// It carries things like {"reasoning": {"effort": "low"}} or a larger max_tokens.
 	ModelParams map[string]map[string]any `json:"model_params,omitempty"`
-	Prices      map[string][2]float64     `json:"prices"` // ref -> USD per 1M tokens [in, out]
-	Repos       map[string]Repo           `json:"repos"`
-	Plugins     map[string]Plugin         `json:"plugins"`
-	Notify      struct {
+	// ContextWindows maps a model ref to its context window in tokens. When set, the request's
+	// max_tokens is clamped so the estimated input plus the output still fit the window;
+	// an absent entry turns the clamp off for that model.
+	ContextWindows map[string]int        `json:"context_windows,omitempty"`
+	Prices         map[string][2]float64 `json:"prices"` // ref -> USD per 1M tokens [in, out]
+	Repos          map[string]Repo       `json:"repos"`
+	Plugins        map[string]Plugin     `json:"plugins"`
+	Notify         struct {
 		Webhook string `json:"webhook,omitempty"`
 	} `json:"notify"`
 }
@@ -92,6 +96,7 @@ func Default() *Config {
 		"worker":      {"openrouter/z-ai/glm-4.6", "openrouter/deepseek/deepseek-chat", "openrouter/google/gemini-2.5-pro"},
 	}
 	c.ModelParams = map[string]map[string]any{}
+	c.ContextWindows = map[string]int{}
 	c.Prices = map[string][2]float64{}
 	c.Repos = map[string]Repo{}
 	c.Plugins = map[string]Plugin{}
@@ -139,6 +144,7 @@ func (c *Config) Clone() *Config {
 	for ref, params := range c.ModelParams {
 		n.ModelParams[ref] = cloneMap(params)
 	}
+	n.ContextWindows = cloneMap(c.ContextWindows)
 	for k, p := range n.Plugins {
 		p.Args = append([]string(nil), p.Args...)
 		p.Roles = append([]string(nil), p.Roles...)
@@ -292,6 +298,14 @@ func (c *Config) Validate() error {
 	for ref := range c.ModelParams {
 		if _, _, err := SplitRef(ref); err != nil {
 			return fmt.Errorf("model_params: %w", err)
+		}
+	}
+	for ref, w := range c.ContextWindows {
+		if _, _, err := SplitRef(ref); err != nil {
+			return fmt.Errorf("context_windows: %w", err)
+		}
+		if w <= 0 {
+			return fmt.Errorf("context_windows.%s: window must be positive", ref)
 		}
 	}
 	if c.MaxSteps < 1 {

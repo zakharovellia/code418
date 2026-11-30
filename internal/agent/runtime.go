@@ -254,7 +254,7 @@ func (a *Agent) run() string {
 			}
 			return "failed"
 		}
-		resp, err := a.provider.Chat(ctx, llm.Request{Model: a.init.Model, System: a.init.System, Messages: msgs, Tools: a.defs, Params: a.init.Params})
+		resp, err := a.provider.Chat(ctx, llm.Request{Model: a.init.Model, System: a.init.System, Messages: msgs, Tools: a.defs, Params: a.init.Params, Window: a.init.Window})
 		if err != nil {
 			if ctx.Err() != nil {
 				return "aborted"

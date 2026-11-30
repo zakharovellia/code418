@@ -29,6 +29,7 @@ type Init struct {
 	Plugins      []*plugins.Resolved `json:"plugins"`    // MCP servers to start; their tools join the registry
 	MaxSteps     int                 `json:"max_steps"`
 	Params       map[string]any      `json:"params,omitempty"` // request body fields for this model
+	Window       int                 `json:"window,omitempty"` // context window in tokens; 0 disables the max_tokens clamp
 	BudgetUSD    float64             `json:"budget_usd"`       // what this session may still spend
 	Price        [2]float64          `json:"price"`            // USD per 1M tokens in/out
 	JSONL        string              `json:"jsonl"`

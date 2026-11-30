@@ -48,6 +48,9 @@ type Request struct {
 	Messages  []Msg
 	Tools     []Tool
 	MaxTokens int
+	// Window is the model's context window in tokens; when > 0, max_tokens is clamped so the
+	// estimated input plus the output still fit the window (see clampMaxTokens). 0 disables the clamp.
+	Window int
 	// Params are request body fields for this specific model, merged after the provider's Extra.
 	Params map[string]any
 }
@@ -296,15 +299,13 @@ func (a *anthropic) Chat(ctx context.Context, r Request) (*Response, error) {
 	if a.s.APIKey == "" {
 		return nil, fmt.Errorf("anthropic: no API key")
 	}
-	if r.MaxTokens == 0 {
-		r.MaxTokens = 8192
-	}
-	body := map[string]any{"model": r.Model, "max_tokens": r.MaxTokens, "system": r.System, "messages": r.Messages}
+	maxTok, merged := withMaxTokens(r, mergeParams(a.s.Extra, r.Params))
+	body := map[string]any{"model": r.Model, "max_tokens": maxTok, "system": r.System, "messages": r.Messages}
 	if len(r.Tools) > 0 {
 		body["tools"] = r.Tools
 	}
 	out, err := post(ctx, strings.TrimRight(a.s.BaseURL, "/")+"/v1/messages",
-		map[string]string{"x-api-key": a.s.APIKey, "anthropic-version": "2023-06-01"}, body, mergeParams(a.s.Extra, r.Params))
+		map[string]string{"x-api-key": a.s.APIKey, "anthropic-version": "2023-06-01"}, body, merged)
 	if err != nil {
 		return nil, err
 	}
@@ -338,10 +339,8 @@ func (a *anthropic) Chat(ctx context.Context, r Request) (*Response, error) {
 type openai struct{ s Spec }
 
 func (o *openai) Chat(ctx context.Context, r Request) (*Response, error) {
-	if r.MaxTokens == 0 {
-		r.MaxTokens = 8192
-	}
-	body := map[string]any{"model": r.Model, "max_tokens": r.MaxTokens, "messages": ToOpenAI(r.System, r.Messages)}
+	maxTok, merged := withMaxTokens(r, mergeParams(o.s.Extra, r.Params))
+	body := map[string]any{"model": r.Model, "max_tokens": maxTok, "messages": ToOpenAI(r.System, r.Messages)}
 	if len(r.Tools) > 0 {
 		var tools []any
 		for _, t := range r.Tools {
@@ -353,7 +352,7 @@ func (o *openai) Chat(ctx context.Context, r Request) (*Response, error) {
 	if o.s.APIKey != "" {
 		h["authorization"] = "Bearer " + o.s.APIKey
 	}
-	out, err := post(ctx, strings.TrimRight(o.s.BaseURL, "/")+"/chat/completions", h, body, mergeParams(o.s.Extra, r.Params))
+	out, err := post(ctx, strings.TrimRight(o.s.BaseURL, "/")+"/chat/completions", h, body, merged)
 	if err != nil {
 		return nil, err
 	}

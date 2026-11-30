@@ -255,7 +255,7 @@ func (c *Core) spawn(t *db.Task, role, modelRef, brief string, resume *db.Sessio
 		SessionID: sid, TaskID: t.ID, Role: role, ModelRef: modelRef, Model: model, Spec: spec, System: system, Brief: brief,
 		Resume: resume != nil, ResumeResult: resumeResult, Workdir: deref(t.Worktree), BaseBranch: repo.BaseBranch(),
 		ReadRoots: []string{skills.Root()}, Tools: tools, Plugins: plugs, MaxSteps: cfg.MaxSteps,
-		Params: cfg.ModelParams[modelRef], BudgetUSD: t.BudgetUSD - t.SpentUSD, Price: cfg.Prices[modelRef], JSONL: jsonl,
+		Params: cfg.ModelParams[modelRef], Window: cfg.ContextWindows[modelRef], BudgetUSD: t.BudgetUSD - t.SpentUSD, Price: cfg.Prices[modelRef], JSONL: jsonl,
 	}
 	cmd := exec.Command(c.Exe, "agent")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group: the reaper kills the agent and its children together
