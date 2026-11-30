@@ -44,7 +44,7 @@ func def(name, desc string, schema map[string]any) llm.Tool {
 }
 
 var builtins = map[string]Tool{
-	"bash": {Def: def("bash", "Run a shell command in the worktree. Output is truncated. Use {{secret:name}} for credentials; the value is injected via env and redacted from output.",
+	"bash": {Def: def("bash", "Run a shell command in the worktree. Output is truncated. Use {{secret:name}} for credentials; the value is injected via env and redacted from output. The command runs in its own process group; when the call returns or times out, any processes it left running are killed. Timeout: 600 s by default, 3600 s max.",
 		obj(map[string]any{"command": str, "timeout_s": integer}, "command")),
 		Exec: func(a *Agent, ctx context.Context, in Args, _ json.RawMessage) (string, error) {
 			return a.bash(ctx, in.Str("command"), in.Int("timeout_s"))

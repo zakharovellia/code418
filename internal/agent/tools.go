@@ -3,10 +3,12 @@ package agent
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -173,15 +175,44 @@ func (a *Agent) bash(ctx context.Context, command string, timeoutS int) (string,
 	c := exec.CommandContext(cctx, "bash", "-lc", command)
 	c.Dir = a.init.Workdir
 	c.Env = env
+	// The command runs in its own process group: commands here routinely leave background servers
+	// and forked subshells behind, and such a leftover inherits the output pipe. Once the shell
+	// itself exits, the default context kill hits a dead pid and Wait blocks on the pipe forever.
+	c.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	c.Cancel = func() error {
+		if c.Process != nil {
+			_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	// If the shell exits while a spawned process keeps the output pipe open, do not wait on it
+	// forever: close the pipes after a short grace period and return what was captured.
+	c.WaitDelay = 5 * time.Second
 	var buf bytes.Buffer
 	c.Stdout, c.Stderr = &buf, &buf
 	err := c.Run()
+	if c.Process != nil {
+		// Sweep the group: kill whatever the command left running (servers, orphaned subshells).
+		_ = syscall.Kill(-c.Process.Pid, syscall.SIGKILL)
+	}
 	out := secrets.Redact(buf.String(), a.secretVals)
 	code := 0
-	if ee, ok := err.(*exec.ExitError); ok {
+	var ee *exec.ExitError
+	switch {
+	case err == nil:
+	case errors.As(err, &ee):
 		code = ee.ExitCode()
-	} else if err != nil {
+	case errors.Is(err, exec.ErrWaitDelay):
+		// The command itself finished; only a leftover held the output pipe past the grace period.
+		if c.ProcessState != nil {
+			code = c.ProcessState.ExitCode()
+		}
+	default:
 		return clip(out), err
 	}
-	return clip(fmt.Sprintf("%s\n[exit %d]", out, code)), nil
+	msg := fmt.Sprintf("%s\n[exit %d]", out, code)
+	if cctx.Err() == context.DeadlineExceeded {
+		msg += fmt.Sprintf("\n[timed out after %ds: the command and its process group were killed]", timeoutS)
+	}
+	return clip(msg), nil
 }
