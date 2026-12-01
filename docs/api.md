@@ -160,5 +160,5 @@ type Limits = { max_steps: number; max_attempts: number; budget_day_usd: number;
 | `PUT /api/secrets/:name` | `{scope?, value}` | `{}`. `scope` по умолчанию `global` |
 | `DELETE /api/secrets/:name?scope=` | | `{}` |
 | `GET /api/repos` | | `RepoInfo[]` |
-| `PUT /api/repos/:name` | `{path, base?, remote?, token?}` | `RepoInfo`. Нет пути: с `remote` ядро клонирует репозиторий, без него делает `git init` с пустым базовым коммитом. `token` (GitHub/GitLab PAT) шифруется и используется для clone и push; пустой сохраняет прежний |
+| `PUT /api/repos/:name` | `{path, base?, remote?, token?}` | `RepoInfo`. Нет пути: с `remote` ядро клонирует репозиторий, без него делает `git init` с пустым базовым коммитом. `token` (GitHub/GitLab PAT) шифруется и используется для clone и push; пустой сохраняет прежний. Запрос воркера на общий git-токен (`github_token`, `gh_token`, `git_token`, …) разрешается из PAT этого репозитория, и вопрос оператору не задаётся |
 | `DELETE /api/repos/:name` | | `{}` |

@@ -18,7 +18,7 @@ An agent coordinator for a queue of coding tasks. It gives each task to a subage
 
 - **Queue and lifecycle.** SQLite queue with priorities, per-task budgets, attempts, and the states queued, running, review, gate, merged, failed.
 - **Git worktrees.** One branch and worktree per task. Retries continue on the same branch. A merge rebases and fast-forwards, and the push happens before the local ref moves.
-- **Repositories from the UI.** Point at a GitHub or GitLab URL with a PAT and code418 clones the repository. Give a missing path and it runs `git init`. The PAT is stored encrypted and used for clone and push.
+- **Repositories from the UI.** Point at a GitHub or GitLab URL with a PAT and code418 clones the repository. Give a missing path and it runs `git init`. The PAT is stored encrypted and used for clone and push; workers resolve git-token requests for the same repository from that PAT, so they never ask for it.
 - **Model ladder.** Models per role, weakest first. A second failed attempt moves the task to a stronger model; when the attempt limit runs out (default 5), the task goes to you.
 - **Limits.** Steps per worker attempt and attempts per task are editable in the LIMITS tab and stored in config.json (defaults: 250 and 5).
 - **Gates.** `ask_human` for decisions, `request_secret` for credentials, and budget limits per task and per day.
