@@ -192,6 +192,21 @@ func TestPutRepoCreatesAndStoresToken(t *testing.T) {
 	}
 }
 
+func TestRepoTokenAlias(t *testing.T) {
+	yes := []string{"github_token", "GITHUB_TOKEN", "gh_token", "github_pat", "gitlab_pat", "git_token", "repo_token", "personal_access_token", "token", "pat", "github", "gitlab"}
+	no := []string{"demo_key", "alt_github_token", "telegram_bot_token", "openai_api_key", "api_token", "hello"}
+	for _, name := range yes {
+		if !repoTokenAlias(name) {
+			t.Errorf("repoTokenAlias(%q) = false, want true", name)
+		}
+	}
+	for _, name := range no {
+		if repoTokenAlias(name) {
+			t.Errorf("repoTokenAlias(%q) = true, want false", name)
+		}
+	}
+}
+
 func TestSplitRefRejectsEmptyModel(t *testing.T) {
 	for _, ref := range []string{"", "foo", "/bar", "foo/", "foo//"} {
 		if _, _, err := llm.SplitRef(ref); err == nil {

@@ -134,4 +134,17 @@ curl "${H[@]}" "$U/api/tasks/T-8" | python3 -c 'import sys,json; b=json.load(sys
 curl "${H[@]}" -X POST "$U/api/tasks/T-8/abort" > /dev/null
 echo "   T-8 budget 0.5 -> 7"
 
+echo "11) repo PAT: worker git-token requests resolve without asking"
+curl "${H[@]}" -X PUT "$U/api/repos/demo" -d "{\"path\":\"$REPO\",\"base\":\"main\",\"token\":\"repo-PAT-11\"}" > /dev/null
+git -C "$REPO" rm -q MOCK.md && git -C "$REPO" commit -qm "reset"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"use repo token [git]"}' > /dev/null
+wait_state T-9 merged
+if grep -rq "repo-PAT-11" "$CODE418_HOME" 2>/dev/null; then echo "FAIL: repo PAT leaked to disk/logs"; exit 1; fi
+curl "${H[@]}" "$U/api/state" | python3 -c 'import sys,json; q=[x for x in json.load(sys.stdin)["questions"] if x["task_key"]=="T-9"]; assert not q, q' || { echo "FAIL: T-9 left an open question"; exit 1; }
+L=$(curl "${H[@]}" "$U/api/log?limit=3000" | python3 -c 'import sys,json; [print(e["kind"], e["text"]) for e in json.load(sys.stdin)]')
+echo "$L" | grep -q '\[secret\] T-9' && { echo "FAIL: T-9 raised a secret question"; exit 1; }
+echo "$L" | grep -q 'used the repository credential as github_token' || { echo "FAIL: repository credential not used"; exit 1; }
+echo "$L" | grep -q '^result 11$' || { echo "FAIL: bash output is not the 11-char token length"; exit 1; }
+echo "   worker got the repository PAT as github_token, no question, value never on disk"
+
 echo "OK"

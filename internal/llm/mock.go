@@ -11,7 +11,7 @@ import (
 // Mock is a scripted provider for tests and dry runs. Behaviour depends on the "ROLE:" line in the system prompt.
 // Brief markers: "[ask]" makes the worker ask the human first; "[secret]" makes it request and use a secret;
 // "[search]" calls a plugin tool named *__search; "[fail]" makes the worker finish without committing anything, so verification fails; "[slow]" runs a long command;
-// "[flaky]" interleaves empty responses with reading the worktree; "[stall]" returns empty responses forever.
+// "[git]" makes it request the repository credential; "[flaky]" interleaves empty responses with reading the worktree; "[stall]" returns empty responses forever.
 type Mock struct{}
 
 var roleRE = regexp.MustCompile(`ROLE: (\w+)`)
@@ -52,6 +52,10 @@ func (Mock) Chat(_ context.Context, r Request) (*Response, error) {
 		return call("request_secret", map[string]any{"name": "demo_key", "purpose": "mock integration test"})
 	case strings.Contains(brief, "[secret]") && !done["bash"]:
 		return call("bash", map[string]any{"command": `echo "key is {{secret:demo_key}}"`})
+	case strings.Contains(brief, "[git]") && !done["request_secret"]:
+		return call("request_secret", map[string]any{"name": "github_token", "purpose": "mock git fetch"})
+	case strings.Contains(brief, "[git]") && !done["bash"]:
+		return call("bash", map[string]any{"command": `printf '%s' {{secret:github_token}} | wc -c`})
 	case strings.Contains(brief, "[search]") && !usedSuffix(done, "__search"):
 		for _, t := range r.Tools {
 			if strings.HasSuffix(t.Name, "__search") {

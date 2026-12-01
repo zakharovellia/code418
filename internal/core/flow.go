@@ -22,6 +22,25 @@ import (
 
 // ---- core-side tools called by agents
 
+func repoTokenAlias(name string) bool {
+	n := strings.ToLower(name)
+	n = strings.NewReplacer("_", "", "-", "", ".", "", " ", "").Replace(n)
+	switch n {
+	case "token", "pat", "github", "gitlab", "gh", "ghe",
+		"ghtoken", "ghpat", "gittoken", "gitpat", "repotoken", "repopat",
+		"githubtoken", "githubpat", "githubaccesstoken", "githubpersonalaccesstoken",
+		"gitlabtoken", "gitlabpat", "gitlabaccesstoken", "personalaccesstoken",
+		"accesstoken", "gitcredential", "gitcredentials":
+		return true
+	}
+	return false
+}
+
+func (c *Core) repoToken(repo string) (string, bool) {
+	v, ok, _ := secrets.Get(c.DB, "token", secrets.RepoScope(repo))
+	return v, ok
+}
+
 func (c *Core) handleCall(p *proc, m agent.Out) {
 	var in map[string]any
 	_ = json.Unmarshal(m.Input, &in)
@@ -37,6 +56,13 @@ func (c *Core) handleCall(p *proc, m agent.Out) {
 		env := map[string]string{}
 		for _, n := range names {
 			name := fmt.Sprint(n)
+			if repoTokenAlias(name) {
+				if v, ok := c.repoToken(t.Repo); ok {
+					env[name] = v
+					c.event(&t.ID, p.sess.ID, "secret", "used the repository credential as "+name)
+					continue
+				}
+			}
 			v, ok, err := secrets.ForTask(c.DB, name, t.ID)
 			if err != nil || !ok {
 				c.reply(p, m.ID, "", fmt.Errorf("secret %q is not set for %s: call request_secret first", name, t.Key))
@@ -58,6 +84,13 @@ func (c *Core) handleCall(p *proc, m agent.Out) {
 		c.pause(p, t, m.ID, &db.Question{Kind: "decision", Text: s("question"), Options: opts, Recommendation: strPtr(s("recommendation")), ToolUseID: strPtr(s("_tool_use_id"))})
 	case "request_secret":
 		name := s("name")
+		if repoTokenAlias(name) {
+			if _, ok := c.repoToken(t.Repo); ok {
+				c.event(&t.ID, p.sess.ID, "secret", "used the repository credential as "+name)
+				c.reply(p, m.ID, fmt.Sprintf("Secret %s is available from the repository credential. Use {{secret:%s}} in bash commands.", name, name), nil)
+				return
+			}
+		}
 		if _, ok, _ := secrets.ForTask(c.DB, name, t.ID); ok {
 			c.reply(p, m.ID, fmt.Sprintf("Secret %s is already available. Use {{secret:%s}} in bash commands.", name, name), nil)
 			return

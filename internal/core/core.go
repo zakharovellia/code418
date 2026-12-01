@@ -259,6 +259,11 @@ func (c *Core) spawn(t *db.Task, role, modelRef, brief string, resume *db.Sessio
 		c.event(&t.ID, "", "error", n)
 	}
 	cfg := c.Config()
+	if role == "worker" {
+		if _, ok := c.repoToken(t.Repo); ok {
+			brief += "\n\nRepository credentials: for git fetch/pull that needs authentication, this repo's PAT is available to bash as {{secret:git_token}} (never print it)."
+		}
+	}
 	init := agent.Init{
 		SessionID: sid, TaskID: t.ID, Role: role, ModelRef: modelRef, Model: model, Spec: spec, System: system, Brief: brief,
 		Resume: resume != nil, ResumeResult: resumeResult, Workdir: deref(t.Worktree), BaseBranch: repo.BaseBranch(),
