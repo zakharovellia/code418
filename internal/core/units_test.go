@@ -280,8 +280,8 @@ func TestRestartCoordinatorRotatesSession(t *testing.T) {
 	if got, err := d.QuestionByKey(q.Key); err != nil || got.SessionID != sid {
 		t.Fatalf("open question stayed on the old session: %+v, %v", got, err)
 	}
-	if evs := c.drainEvents(); len(evs) != 1 || evs[0] != "restart" {
-		t.Fatalf("pending events not replaced by the restart wake: %v", evs)
+	if evs := c.drainEvents(); len(evs) != 2 || evs[0] != "pending_event" || evs[1] != "restart" {
+		t.Fatalf("queued events must survive the restart and gain the restart wake: %v", evs)
 	}
 	agents := c.State()["agents"].([]agentView)
 	coords := 0
@@ -295,5 +295,53 @@ func TestRestartCoordinatorRotatesSession(t *testing.T) {
 	}
 	if coords != 1 {
 		t.Fatalf("want exactly one coordinator in state, got %d", coords)
+	}
+}
+
+func TestRestartCoordinatorTwiceKeepsOneRunning(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	c.ensureCoordSession()
+	first, err := c.RestartCoordinator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.RestartCoordinator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second == first || c.coordSession() != second {
+		t.Fatalf("current = %q, want %q (first was %q)", c.coordSession(), second, first)
+	}
+	rows, err := d.Sessions(`where role = 'coordinator' and state = 'running'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != second {
+		t.Fatalf("want exactly one running coordinator (%s), got %+v", second, rows)
+	}
+}
+
+func TestEnsureCoordSessionAdoptsNewestAndClosesOrphans(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	first, err := c.createCoordSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := c.createCoordSession()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// created_at has millisecond resolution; pin the order so the test does not depend on insert timing.
+	if _, err := d.Exec(`update sessions set created_at = created_at + 1 where id = ?`, second); err != nil {
+		t.Fatal(err)
+	}
+	c.ensureCoordSession()
+	if c.coordSession() != second {
+		t.Fatalf("adopted %q, want the newest %q", c.coordSession(), second)
+	}
+	if s, err := d.Session(first); err != nil || s.State != "done" {
+		t.Fatalf("orphan %s = %+v, %v", first, s, err)
 	}
 }

@@ -32,26 +32,40 @@ func (c *Core) ensureCoordSession() {
 	if c.coordSession() != "" {
 		return
 	}
-	if sess, _ := c.DB.Sessions(`where role = 'coordinator' and state = 'running' order by created_at desc limit 1`); len(sess) > 0 {
+	// The newest running row wins; any earlier ones are leftovers of a crash mid-restart and get closed.
+	if sess, _ := c.DB.Sessions(`where role = 'coordinator' and state = 'running' order by created_at desc, id desc`); len(sess) > 0 {
 		c.setCoordSession(sess[0].ID)
+		for _, s := range sess[1:] {
+			c.setSession(s.ID, map[string]any{"state": "done"})
+		}
 		return
 	}
-	c.setCoordSession(c.newCoordSession())
+	sid, err := c.createCoordSession()
+	if err != nil {
+		c.event(nil, "", "error", "cannot create the coordinator session: "+err.Error())
+		return
+	}
+	c.setCoordSession(sid)
 }
 
-func (c *Core) newCoordSession() string {
+func (c *Core) createCoordSession() (string, error) {
 	sid := c.newSessionID()
-	_ = c.DB.InsertSession(&db.Session{ID: sid, Role: "coordinator", Model: first(c.Config().Models["coordinator"]), JSONLPath: "", State: "running", TTLs: 0})
-	return sid
+	err := c.DB.InsertSession(&db.Session{ID: sid, Role: "coordinator", Model: first(c.Config().Models["coordinator"]), JSONLPath: "", State: "running", TTLs: 0})
+	if err != nil {
+		return "", err
+	}
+	return sid, nil
 }
 
-// beginCoordTurn registers a cancelable context for the in-flight coordinator turn.
-func (c *Core) beginCoordTurn() (context.Context, context.CancelFunc) {
+// beginCoordTurn registers a cancelable context for a new turn and returns the session it belongs to.
+// The session is read under coordMu, so a concurrent restart either cancels this turn or lands first.
+func (c *Core) beginCoordTurn() (context.Context, context.CancelFunc, string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.coordMu.Lock()
 	c.coordCancel = cancel
+	sid := c.coordSession()
 	c.coordMu.Unlock()
-	return ctx, cancel
+	return ctx, cancel, sid
 }
 
 func (c *Core) endCoordTurn(cancel context.CancelFunc) {
@@ -62,15 +76,16 @@ func (c *Core) endCoordTurn(cancel context.CancelFunc) {
 }
 
 // RestartCoordinator closes the current coordinator session and opens a fresh one. Workers keep running.
+// Pending events stay queued; the fresh turn handles them together with the restart wake.
 func (c *Core) RestartCoordinator() (string, error) {
-	c.coordMu.Lock()
-	cancel := c.coordCancel
-	c.coordMu.Unlock()
-	if cancel != nil {
-		cancel() // stop the in-flight turn; brainLoop drops it on ctx.Err()
+	sid, err := c.createCoordSession()
+	if err != nil {
+		return "", err
 	}
+	c.coordMu.Lock()
 	old := c.coordSession()
-	sid := c.newCoordSession()
+	cancel := c.coordCancel
+	c.coordCancel = nil
 	c.setCoordSession(sid)
 	if old != "" {
 		c.setSession(old, map[string]any{"state": "done", "pid": nil})
@@ -78,9 +93,10 @@ func (c *Core) RestartCoordinator() (string, error) {
 			c.event(nil, sid, "error", "moving open questions to the fresh session: "+err.Error())
 		}
 	}
-	c.brainMu.Lock()
-	c.brainQ = nil
-	c.brainMu.Unlock()
+	c.coordMu.Unlock()
+	if cancel != nil {
+		cancel() // stop the in-flight turn; brainLoop drops it on ctx.Err()
+	}
 	c.mu.Lock()
 	c.lastCoordErr = ""
 	c.mu.Unlock()
@@ -97,23 +113,28 @@ func (c *Core) brainLoop() {
 		events := c.drainEvents()
 		c.ReloadConfig() // pick up CLI edits without a restart
 		c.setCoordActivity("turn: " + strings.Join(events, "; "))
-		sid := c.coordSession()
-		ctx, cancel := c.beginCoordTurn()
+		ctx, cancel, sid := c.beginCoordTurn()
 		var err error
 		if c.Config().Coordinator.Mode == "llm" {
 			err = c.llmTurnAny(ctx, sid, events)
 		} else {
-			c.rulesTurn()
+			c.rulesTurn(ctx)
 		}
 		cancelled := ctx.Err() != nil
 		c.endCoordTurn(cancel)
+		if cur := c.coordSession(); cur != "" && cur != sid {
+			// A restart landed mid-turn; re-home a question this turn inserted after the restart moved them.
+			if _, err := c.DB.Exec(`update questions set session_id = ? where session_id = ? and state = 'open'`, cur, sid); err != nil {
+				c.event(nil, cur, "error", "moving open questions to the fresh session: "+err.Error())
+			}
+		}
 		if cancelled {
-			// A restart cancelled this turn; the restart already queued its own wake.
+			// A restart cancelled this turn; the restart already queued its own wake and the events stay queued.
 			continue
 		}
 		if err != nil {
 			c.coordError(err)
-			c.rulesTurn()
+			c.rulesTurn(ctx)
 		}
 		c.setCoordActivity("idle · waiting for events")
 		c.changed()
@@ -129,6 +150,9 @@ func (c *Core) llmTurnAny(ctx context.Context, sid string, events []string) erro
 	}
 	errs := make([]string, 0, len(refs))
 	for _, ref := range refs {
+		if ctx.Err() != nil {
+			return ctx.Err() // a restart cancelled the turn; do not walk the rest of the ladder
+		}
 		err := c.llmTurn(ctx, sid, ref, events)
 		if err == nil {
 			return nil
@@ -161,9 +185,12 @@ func first(s []string) string {
 
 // rulesTurn has no model to read diffs: work the worker finished (commits on the branch) is merged,
 // then free slots are filled from the queue by priority.
-func (c *Core) rulesTurn() {
+func (c *Core) rulesTurn(ctx context.Context) {
 	review, _ := c.DB.Tasks(`where state = 'review' order by priority, id`)
 	for _, t := range review {
+		if ctx.Err() != nil {
+			return
+		}
 		msg, err := c.Decide(t.Key, true, "rules mode: merged without a model review")
 		if err != nil {
 			c.event(&t.ID, c.coordSession(), "error", "review: "+err.Error())
@@ -173,6 +200,9 @@ func (c *Core) rulesTurn() {
 	}
 	queued, _ := c.DB.Tasks(`where state = 'queued' order by priority, id`)
 	for _, t := range queued {
+		if ctx.Err() != nil {
+			return
+		}
 		if c.freeSlotsLocked() <= 0 {
 			return
 		}
@@ -275,6 +305,9 @@ func (c *Core) llmTurn(ctx context.Context, sid, ref string, events []string) er
 	}
 	msgs := []llm.Msg{{Role: "user", Content: []llm.Block{{Type: "text", Text: "Handle the new events."}}}}
 	for step := 0; step < 12; step++ {
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
 		tctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 		resp, err := prov.Chat(tctx, llm.Request{Model: model, System: system, Messages: msgs, Tools: tools, Params: c.Config().ModelParams[ref], Window: c.Config().ContextWindows[ref]})
 		cancel()
@@ -299,8 +332,11 @@ func (c *Core) llmTurn(ctx context.Context, sid, ref string, events []string) er
 				return nil
 			}
 			end = false
+			if ctx.Err() != nil {
+				return ctx.Err() // a restart cancelled the turn; run no further tool calls
+			}
 			c.event(nil, sid, "tool", b.Name+" "+string(b.Input))
-			out, err := c.coordTool(sid, b.Name, b.Input)
+			out, err := c.coordTool(ctx, sid, b.Name, b.Input)
 			res := llm.Block{Type: "tool_result", ToolUseID: b.ID, Content: out}
 			if err != nil {
 				res.Content, res.IsError = "error: "+err.Error(), true
@@ -316,7 +352,7 @@ func (c *Core) llmTurn(ctx context.Context, sid, ref string, events []string) er
 	return nil
 }
 
-func (c *Core) coordTool(sid, name string, raw json.RawMessage) (string, error) {
+func (c *Core) coordTool(ctx context.Context, sid, name string, raw json.RawMessage) (string, error) {
 	var in map[string]any
 	_ = json.Unmarshal(raw, &in)
 	s := func(k string) string { v, _ := in[k].(string); return v }
@@ -402,9 +438,9 @@ func (c *Core) coordTool(sid, name string, raw json.RawMessage) (string, error) 
 		return text, nil
 	}
 	if strings.Contains(name, plugins.Sep) {
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		pctx, cancel := context.WithTimeout(ctx, 5*time.Minute)
 		defer cancel()
-		return c.pool.Call(ctx, name, raw)
+		return c.pool.Call(pctx, name, raw)
 	}
 	return "", fmt.Errorf("unknown tool %s", name)
 }
