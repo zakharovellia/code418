@@ -331,7 +331,7 @@ func spawneableBudget(t *db.Task) error {
 		return nil // no cap configured
 	}
 	if t.SpentUSD >= t.BudgetUSD {
-		return fmt.Errorf("budget exhausted ($%.2f of $%.2f): raise the budget on the REVIEW tab before retrying", t.SpentUSD, t.BudgetUSD)
+		return fmt.Errorf("budget exhausted ($%.2f of $%.2f): raise the task budget with :budget or POST /api/tasks/<key>/budget before retrying", t.SpentUSD, t.BudgetUSD)
 	}
 	return nil
 }

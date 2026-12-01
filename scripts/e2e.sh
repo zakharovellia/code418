@@ -124,4 +124,11 @@ curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"after restart"
 wait_state T-7 merged
 echo "   $OLD -> $NEW, queue still merges"
 
+echo "10) task budget: editable after creation"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"budget edit","budget_usd":0.5}' > /dev/null
+curl "${H[@]}" -X POST "$U/api/tasks/T-8/budget" -d '{"budget_usd":7}' | python3 -c 'import sys,json; b=json.load(sys.stdin)["budget_usd"]; assert b==7, b' || { echo "FAIL: budget not updated"; exit 1; }
+curl "${H[@]}" "$U/api/tasks/T-8" | python3 -c 'import sys,json; b=json.load(sys.stdin)["budget_usd"]; assert b==7, b' || { echo "FAIL: budget not persisted"; exit 1; }
+curl "${H[@]}" -X POST "$U/api/tasks/T-8/abort" > /dev/null
+echo "   T-8 budget 0.5 -> 7"
+
 echo "OK"

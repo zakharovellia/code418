@@ -171,6 +171,10 @@ func (c *Core) Handler(webDir string) http.Handler {
 			fail(w, 400, fmt.Errorf("unknown repo %q", n.Repo))
 			return
 		}
+		if n.BudgetUSD < 0 {
+			fail(w, 400, errors.New("budget_usd must be 0 or more"))
+			return
+		}
 		n.Source = who.name
 		if who.admin {
 			n.Source = "ui"
@@ -178,8 +182,8 @@ func (c *Core) Handler(webDir string) http.Handler {
 		if n.BudgetUSD == 0 {
 			n.BudgetUSD = cfg.Budget.TaskUSD
 		}
-		// An external token must not buy unbounded spend: cap a task at the day budget.
-		if cfg.Budget.DayUSD > 0 && n.BudgetUSD > cfg.Budget.DayUSD {
+		// A non-admin token must not buy unbounded spend: cap a task at the day budget.
+		if !who.admin && cfg.Budget.DayUSD > 0 && (n.BudgetUSD <= 0 || n.BudgetUSD > cfg.Budget.DayUSD) {
 			n.BudgetUSD = cfg.Budget.DayUSD
 		}
 		t, created, err := c.DB.InsertTask(n)
@@ -210,6 +214,25 @@ func (c *Core) Handler(webDir string) http.Handler {
 	})
 	api("POST /api/tasks/{key}/abort", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { ok(w, c.Abort(r.PathValue("key"))) })
 	api("POST /api/tasks/{key}/retry", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { ok(w, c.Retry(r.PathValue("key"))) })
+	api("POST /api/tasks/{key}/budget", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		var b struct {
+			BudgetUSD *float64 `json:"budget_usd"`
+		}
+		if err := decode(r, &b); err != nil {
+			fail(w, 400, err)
+			return
+		}
+		if b.BudgetUSD == nil {
+			fail(w, 400, errors.New("budget_usd is required"))
+			return
+		}
+		t, err := c.SetTaskBudget(r.PathValue("key"), *b.BudgetUSD)
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		writeJSON(w, 200, t)
+	})
 	api("POST /api/questions/{key}/answer", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
 		var b struct {
 			Answer string `json:"answer"`
@@ -722,7 +745,7 @@ type agentView struct {
 }
 
 func (c *Core) State() map[string]any {
-	tasks, _ := c.DB.Tasks(`where state not in ('merged','aborted','failed') or id in (select id from tasks where state in ('merged','aborted','failed') order by updated_at desc limit 50) order by priority, id`)
+	tasks, _ := c.DB.Tasks(`where state not in ('merged','aborted','failed') or state = 'failed' or id in (select id from tasks where state in ('merged','aborted') order by updated_at desc limit 50) order by priority, id`)
 	if tasks == nil {
 		tasks = []*db.Task{}
 	}

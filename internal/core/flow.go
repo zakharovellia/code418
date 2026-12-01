@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"strconv"
 	"strings"
@@ -217,6 +218,11 @@ func (c *Core) RequestWorker(key, modelRef, brief string) error {
 	if t.State != "queued" {
 		return fmt.Errorf("%s is %s, not queued", key, t.State)
 	}
+	if err := spawneableBudget(t); err != nil {
+		_, _ = c.DB.SetTaskIf(t.ID, map[string]any{"state": "failed", "last_report": err.Error()}, "queued")
+		c.event(&t.ID, "", "state", err.Error())
+		return err
+	}
 	if c.overDayBudget() {
 		c.gateDayBudget(t)
 		return fmt.Errorf("daily budget reached; the task is waiting for the human")
@@ -289,6 +295,28 @@ func (c *Core) gateDayBudget(t *db.Task) {
 	_, _ = c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: c.coordSession(), Kind: "budget",
 		Text: "Daily budget reached. Raise the daily limit in $, or stop.", Options: []string{"stop"}})
 	c.notify("budget", t.Key, "daily budget reached")
+}
+
+// clearDayBudgetGates frees tasks parked on a daily-budget gate once a raised limit leaves headroom.
+func (c *Core) clearDayBudgetGates() {
+	qs, _ := c.DB.Questions(`where kind = 'budget' and state = 'open' and text like 'Daily budget%'`)
+	closed := false
+	for _, q := range qs {
+		r, err := c.DB.Exec(`update questions set state = 'answered', answer = 'daily limit raised', answered_at = ? where id = ? and state = 'open'`, db.Now(), q.ID)
+		if err != nil {
+			continue
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			continue
+		}
+		_, _ = c.DB.SetTaskIf(q.TaskID, map[string]any{"state": "queued"}, "gate")
+		c.event(&q.TaskID, q.SessionID, "gate", q.Key+": daily limit raised")
+		closed = true
+	}
+	if closed {
+		c.wake("budget_raised")
+		c.changed()
+	}
 }
 
 // WorkerModels is the escalation ladder without models from the coordinator's family.
@@ -383,12 +411,42 @@ func (c *Core) Retry(key string) error {
 		return fmt.Errorf("%s is %s", key, t.State)
 	}
 	if t.BudgetUSD > 0 && t.SpentUSD >= t.BudgetUSD {
-		return fmt.Errorf("%s has no budget left ($%.2f of $%.2f): raise the budget first", key, t.SpentUSD, t.BudgetUSD)
+		return fmt.Errorf("%s has no budget left ($%.2f of $%.2f): raise the task budget first", key, t.SpentUSD, t.BudgetUSD)
 	}
 	_, _ = c.DB.Exec(`update questions set state = 'answered', answer = 'retried', answered_at = ? where task_id = ? and kind = 'failed' and state = 'open'`, db.Now(), t.ID)
 	c.setTask(t.ID, map[string]any{"state": "queued", "attempts": 0})
 	c.wake("task_retry " + key)
 	return nil
+}
+
+// SetTaskBudget changes a task's spend cap. A task that stopped on its budget can run again.
+func (c *Core) SetTaskBudget(key string, usd float64) (*db.Task, error) {
+	if !(usd > 0) || math.IsInf(usd, 0) {
+		return nil, fmt.Errorf("budget must be greater than 0")
+	}
+	t, err := c.DB.TaskByKey(key)
+	if err != nil {
+		return nil, fmt.Errorf("task %s not found", key)
+	}
+	if t.State == "merged" || t.State == "split" {
+		return nil, fmt.Errorf("%s is %s; its budget no longer matters", key, t.State)
+	}
+	// The open gate owns the resume: answering it unpauses the worker, a plain write would strand it.
+	qs, _ := c.DB.Questions(`where task_id = ? and kind = 'budget' and state = 'open' and text not like 'Daily budget%' limit 1`, t.ID)
+	if len(qs) > 0 && usd > t.SpentUSD {
+		if err := c.Answer(qs[0].Key, strconv.FormatFloat(usd, 'f', 2, 64)); err != nil {
+			return nil, err
+		}
+		return c.DB.Task(t.ID)
+	}
+	if t.State == "queued" {
+		c.wake("task_budget " + key)
+	}
+	if err := c.DB.SetTask(t.ID, map[string]any{"budget_usd": usd}); err != nil {
+		return nil, err
+	}
+	c.event(&t.ID, "", "budget", fmt.Sprintf("budget set to $%.2f by the operator (spent $%.2f)", usd, t.SpentUSD))
+	return c.DB.Task(t.ID)
 }
 
 // Answer closes a question and resumes whoever asked. The open-to-answering transition is a conditional
@@ -454,6 +512,7 @@ func (c *Core) Answer(key, answer string) error {
 			}
 			_, _ = c.DB.Exec(`update questions set state = 'answered', answer = ?, answered_at = ? where id = ?`, stored, db.Now(), q.ID)
 			c.setTask(t.ID, map[string]any{"state": "queued"})
+			c.clearDayBudgetGates()
 			c.wake("budget_raised " + key)
 			return nil
 		}
@@ -463,12 +522,16 @@ func (c *Core) Answer(key, answer string) error {
 		}
 		c.setTask(t.ID, map[string]any{"budget_usd": v})
 	case "failed":
-		_, _ = c.DB.Exec(`update questions set state = 'answered', answer = ?, answered_at = ? where id = ?`, stored, db.Now(), q.ID)
-		if strings.HasPrefix(strings.ToLower(answer), "retry") || answer == "1" {
-			return c.Retry(t.Key)
+		retry := strings.HasPrefix(strings.ToLower(answer), "retry") || answer == "1"
+		if retry {
+			if err := c.Retry(t.Key); err != nil {
+				_ = c.DB.ReopenQuestion(q.ID)
+				return err
+			}
 		}
+		_, _ = c.DB.Exec(`update questions set state = 'answered', answer = ?, answered_at = ? where id = ?`, stored, db.Now(), q.ID)
 		// The operator leaves the task failed: drop its worktree and branch so the disk does not grow forever.
-		if t.Worktree != nil {
+		if !retry && t.Worktree != nil {
 			repo := c.Config().Repos[t.Repo]
 			go gitx.RemoveWorktree(repo, *t.Worktree, deref(t.Branch))
 		}

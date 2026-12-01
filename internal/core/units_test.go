@@ -429,3 +429,37 @@ func TestRehomeOpenQuestions(t *testing.T) {
 		t.Fatalf("no-op changed the question: %+v", got)
 	}
 }
+
+func TestSetTaskBudget(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	ts, _, err := d.InsertTask(db.NewTask{Repo: "r", Title: "t", BudgetUSD: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SetTaskIf(ts.ID, map[string]any{"spent_usd": 1.0}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := spawneableBudget(mustTask(t, d, ts.ID)); err == nil {
+		t.Fatal("an exhausted task must not spawn")
+	}
+	if _, err := c.SetTaskBudget(ts.Key, 0); err == nil {
+		t.Fatal("zero budget accepted")
+	}
+	got, err := c.SetTaskBudget(ts.Key, 4)
+	if err != nil || got.BudgetUSD != 4 {
+		t.Fatalf("got %+v, %v", got, err)
+	}
+	if err := spawneableBudget(mustTask(t, d, ts.ID)); err != nil {
+		t.Fatalf("budget should allow a spawn: %v", err)
+	}
+}
+
+func mustTask(t *testing.T, d *db.DB, id int64) *db.Task {
+	t.Helper()
+	x, err := d.Task(id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return x
+}

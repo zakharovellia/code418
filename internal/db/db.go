@@ -361,7 +361,7 @@ func (d *DB) ClaimQuestion(id int64) (bool, error) {
 
 // ReopenQuestion releases a claim when the answer could not be applied.
 func (d *DB) ReopenQuestion(id int64) error {
-	_, err := d.Exec(`update questions set state = 'open' where id = ? and state = 'answering'`, id)
+	_, err := d.Exec(`update questions set state = 'open' where id = ? and state in ('answering','answered')`, id)
 	return err
 }
 
