@@ -317,6 +317,18 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
     pushLog(a.session_id, a.task_key, 'steer', `[steer] ${String(b.text)}`);
     return {};
   }
+  if (seg[0] === 'coordinator' && seg[1] === 'restart') {
+    const a = agents.find(x => x.role === 'coordinator');
+    if (!a) throw new ApiError(404, 'no coordinator session');
+    a.session_id = `s-${Math.random().toString(16).slice(2, 10)}`;
+    a.cost_usd = 0;
+    a.tokens_in = 0;
+    a.tokens_out = 0;
+    a.activity = 'restarted · clean session';
+    pushLog(a.session_id, null, 'state', `coordinator restarted: clean session ${a.session_id}`);
+    emitState();
+    return { session_id: a.session_id };
+  }
   if (seg[0] === 'skills') {
     if (method === 'GET') return skills;
     if (method === 'POST' && seg[1] === 'install') {

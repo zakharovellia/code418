@@ -292,6 +292,7 @@ export const api = {
 
   answer: (qkey: string, answer: string) => req<Empty>('POST', `/api/questions/${e(qkey)}/answer`, { answer }),
   steer: (session: string, text: string) => req<Empty>('POST', `/api/sessions/${e(session)}/steer`, { text }),
+  restartCoordinator: () => req<{ session_id: string }>('POST', '/api/coordinator/restart'),
 
   skills: () => req<Skill[]>('GET', '/api/skills'),
   installSkill: (b: { source: string; path?: string; name?: string }) => req<Skill[]>('POST', '/api/skills/install', b),

@@ -142,6 +142,17 @@ export default function App() {
     [showToast, refreshSoon],
   );
 
+  /** Restarts the coordinator with a clean session; workers keep running. */
+  const restartCoordinator = useCallback(async () => {
+    try {
+      const r = await api.restartCoordinator();
+      showToast(`координатор перезапущен · сессия ${r.session_id}`);
+      refreshSoon();
+    } catch (e) {
+      showToast(`restart: ${(e as Error).message}`, true);
+    }
+  }, [showToast, refreshSoon]);
+
   /** Finds an open question by its key, or the first open question of a task key. */
   const findQuestion = (key: string) =>
     questions.find(q => q.key.toLowerCase() === key.toLowerCase()) ??
@@ -220,6 +231,11 @@ export default function App() {
           goToAgent(q.session_id);
           return;
         }
+        case 'restart': {
+          if (args.length) return showToast('usage: :restart', true);
+          await restartCoordinator();
+          return;
+        }
         case 'zoom':
           if (page < 0) setTab('main:0');
           setZoom(z => !z);
@@ -231,7 +247,7 @@ export default function App() {
           return;
         }
         case 'help':
-          showToast(':task <repo> <title> · :approve <Q> <n|text> · :abort <T> · :retry <T> · :secret <Q> · :zoom · :tab <name>');
+          showToast(':task <repo> <title> · :approve <Q> <n|text> · :abort <T> · :retry <T> · :secret <Q> · :restart · :zoom · :tab <name>');
           return;
         default:
           showToast(`неизвестная команда :${cmd} — :help`, true);
@@ -384,6 +400,7 @@ export default function App() {
                 setSelected={(qkey, i) => setSelection(s => ({ ...s, [qkey]: i }))}
                 onAnswer={answer}
                 onSecretMode={q => setCmdMode({ kind: 'secret', qkey: q.key, name: q.secret_name ?? q.key })}
+                onRestartCoordinator={restartCoordinator}
               />
             )}
             {state && tab === 'agents' && <AgentsTab agents={agents} state={state} onOpen={goToAgent} />}

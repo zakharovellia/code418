@@ -15,6 +15,7 @@ interface Props {
   setSelected: (qkey: string, i: number) => void;
   onAnswer: (q: Question, text: string) => Promise<boolean>;
   onSecretMode: (q: Question) => void;
+  onRestartCoordinator: () => void | Promise<void>;
 }
 
 export default function MainGrid(p: Props) {
@@ -112,6 +113,18 @@ function Pane(p: Props & { agent: Agent; index: number; zoomed: boolean }) {
           {title}
         </span>
         {p.zoomed && <span className="chip">ZOOM · [Esc] сетка 2×2</span>}
+        {a.role === 'coordinator' && (
+          <button
+            className="chip"
+            title="перезапустить координатора · чистая сессия"
+            onClick={e => {
+              e.stopPropagation();
+              void p.onRestartCoordinator();
+            }}
+          >
+            ↻
+          </button>
+        )}
         <span className="pmodel" title={a.model}>
           {a.state === 'hibernated' ? 'спит · 0 CPU' : shortModel(a.model)}
         </span>
