@@ -33,6 +33,7 @@ import (
 const usage = `code418 — agent coordinator
 
   serve [--web DIR] [--addr HOST:PORT]      run the core, HTTP API and web UI (CODE418_ADDR also sets the address)
+  coordinator restart                       restart the coordinator with a clean session (workers keep running)
   task add <repo> <title> [--body B] [--priority N] [--budget USD]
   task list
   repo add <name> <path> [--base main] [--remote URL] [--token] | list | rm <name>
@@ -68,6 +69,8 @@ func main() {
 	switch os.Args[1] {
 	case "serve":
 		serve(cfg, d, args)
+	case "coordinator":
+		coordinatorCmd(cfg, args)
 	case "task":
 		taskCmd(cfg, d, args)
 	case "repo":
@@ -176,6 +179,23 @@ func api(cfg *config.Config, method, path string, body any) ([]byte, error) {
 		return nil, fmt.Errorf("HTTP %d: %s", res.StatusCode, b)
 	}
 	return b, nil
+}
+
+func coordinatorCmd(cfg *config.Config, args []string) {
+	need(args, 1, "coordinator restart")
+	switch args[0] {
+	case "restart":
+		b, err := api(cfg, "POST", "/api/coordinator/restart", nil)
+		check(err)
+		var r struct {
+			SessionID string `json:"session_id"`
+		}
+		check(json.Unmarshal(b, &r))
+		fmt.Println("coordinator restarted: session", r.SessionID)
+	default:
+		fmt.Fprintln(os.Stderr, "usage: code418 coordinator restart")
+		os.Exit(2)
+	}
 }
 
 func taskCmd(cfg *config.Config, d *db.DB, args []string) {

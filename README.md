@@ -27,6 +27,7 @@ An agent coordinator for a queue of coding tasks. It gives each task to a subage
 - **Skills.** Install SKILL.md bundles from git or a directory. The system prompt carries a one-line catalog, and the model loads the full skill when the task matches.
 - **Prompts.** Editable per role from the CLI or the UI, with `{{skills}}`, `{{task}}`, `{{state}}`, and `{{events}}` placeholders.
 - **Web UI.** A 2x2 wall of live agent panes, gates on the first tab, a review tab, and a command line with `:task`, `:approve`, `:abort`, `:retry`, `:secret`, and `:zoom`.
+- **Coordinator restart.** `:restart` in the command line or the ↻ button on the coordinator pane closes the current coordinator session and opens a clean one. Running workers and the queue are untouched.
 - **Automation.** A bearer-token HTTP API for external systems. A repeated `external_id` returns the existing task instead of a duplicate.
 
 ## Quick start

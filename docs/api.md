@@ -132,6 +132,7 @@ type Limits = { max_steps: number; max_attempts: number };   // шаги вор�
 | `POST /api/tasks/:key/retry` | | `{}` — вернуть `failed`/`aborted` в очередь |
 | `POST /api/questions/:key/answer` | `{answer: string}` | `{}`. Для `decision` — текст варианта или свой текст. Для `secret` — значение секрета (шифруется, в логи не попадает). Для `budget` — новая сумма в $ или `"stop"` |
 | `POST /api/sessions/:id/steer` | `{text}` | `{}` |
+| `POST /api/coordinator/restart` | | `{"session_id": "s-…"}` — перезапуск координатора с чистой сессией; воркеры и задачи не затрагиваются |
 | `GET /api/skills` | | `Skill[]` |
 | `POST /api/skills/install` | `{source, path?, name?}` — git URL или локальный путь | `Skill[]` установленных |
 | `PATCH /api/skills/:name` | `{roles?: Role[], model_invocable?: boolean}` | `Skill` |
