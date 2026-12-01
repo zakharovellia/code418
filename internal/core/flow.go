@@ -168,14 +168,14 @@ func (c *Core) Decide(key string, approve bool, notes string) (string, error) {
 	}
 	if !approve {
 		requeue("Review asked for changes: " + notes)
-		c.event(&t.ID, coordSession, "review", "changes requested: "+notes)
+		c.event(&t.ID, c.coordSession(), "review", "changes requested: "+notes)
 		return "changes requested: back to the queue", nil
 	}
 	token, _, _ := secrets.Get(c.DB, "token", secrets.RepoScope(t.Repo))
 	sha, msg, err := gitx.Merge(repo, dir, token)
 	if err != nil {
 		requeue("Approved, but merge failed: " + err.Error())
-		c.event(&t.ID, coordSession, "error", "merge failed: "+err.Error())
+		c.event(&t.ID, c.coordSession(), "error", "merge failed: "+err.Error())
 		return "merge failed: back to a worker to rebase", nil
 	}
 	merged, err := c.DB.SetTaskIf(t.ID, map[string]any{"state": "merged", "merged_sha": sha, "last_report": "Approved: " + notes}, "review")
@@ -183,7 +183,7 @@ func (c *Core) Decide(key string, approve bool, notes string) (string, error) {
 		return "", fmt.Errorf("the task left review while merging; its branch was pushed, but the task was not marked merged")
 	}
 	gitx.RemoveWorktree(repo, dir, deref(t.Branch))
-	c.event(&t.ID, coordSession, "merged", msg)
+	c.event(&t.ID, c.coordSession(), "merged", msg)
 	c.notify("merged", t.Key, msg)
 	c.closeParent(t)
 	c.changed()
@@ -286,7 +286,7 @@ func (c *Core) gateDayBudget(t *db.Task) {
 	if open > 0 {
 		return
 	}
-	_, _ = c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: coordSession, Kind: "budget",
+	_, _ = c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: c.coordSession(), Kind: "budget",
 		Text: "Daily budget reached. Raise the daily limit in $, or stop.", Options: []string{"stop"}})
 	c.notify("budget", t.Key, "daily budget reached")
 }
@@ -476,7 +476,7 @@ func (c *Core) Answer(key, answer string) error {
 	}
 	_, _ = c.DB.Exec(`update questions set state = 'answered', answer = ?, answered_at = ? where id = ?`, stored, db.Now(), q.ID)
 	c.event(&t.ID, q.SessionID, "gate", fmt.Sprintf("%s answered: %s", key, stored))
-	if q.SessionID == coordSession {
+	if s, err := c.DB.Session(q.SessionID); err == nil && s.Role == "coordinator" {
 		c.wake("question_answered " + key + ": " + stored)
 		return nil
 	}

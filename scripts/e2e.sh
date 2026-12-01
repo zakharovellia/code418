@@ -113,4 +113,15 @@ curl "${H[@]}" "$U/api/limits" | grep -q '"max_attempts":4' || { echo "FAIL: lim
 grep -q '"max_steps": 25' "$CODE418_HOME/config/config.json" || { echo "FAIL: limits not persisted"; exit 1; }
 echo "   limits round-trip ok"
 
+echo "9) manual coordinator restart: fresh session, queue keeps moving"
+OLD=$(curl "${H[@]}" "$U/api/state" | python3 -c 'import sys,json; print([a["session_id"] for a in json.load(sys.stdin)["agents"] if a["role"]=="coordinator"][0])')
+NEW=$(curl "${H[@]}" -X POST "$U/api/coordinator/restart" | python3 -c 'import sys,json; print(json.load(sys.stdin)["session_id"])')
+[ -n "$NEW" ] && [ "$NEW" != "$OLD" ] || { echo "FAIL: coordinator session did not rotate ($OLD -> $NEW)"; exit 1; }
+curl "${H[@]}" "$U/api/state" | python3 -c "import sys,json; a=[x for x in json.load(sys.stdin)['agents'] if x['role']=='coordinator']; assert len(a)==1 and a[0]['session_id']=='$NEW', a" || { echo "FAIL: state does not show the fresh coordinator"; exit 1; }
+curl "${H[@]}" "$U/api/log?session=$OLD&limit=5" | grep -q '"id"' || { echo "FAIL: old session history lost"; exit 1; }
+git -C "$REPO" rm -q MOCK.md && git -C "$REPO" commit -qm "reset"
+curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"after restart"}' > /dev/null
+wait_state T-7 merged
+echo "   $OLD -> $NEW, queue still merges"
+
 echo "OK"

@@ -17,24 +17,102 @@ import (
 	"code418/internal/skills"
 )
 
-const coordSession = "s-coord"
+// coordSession returns the current coordinator session id (empty only before Start/ensureCoordSession).
+func (c *Core) coordSession() string {
+	if p := c.coordID.Load(); p != nil {
+		return *p
+	}
+	return ""
+}
+
+func (c *Core) setCoordSession(id string) { c.coordID.Store(&id) }
+
+// ensureCoordSession adopts the newest running coordinator session (it survives a core restart) or creates one.
+func (c *Core) ensureCoordSession() {
+	if c.coordSession() != "" {
+		return
+	}
+	if sess, _ := c.DB.Sessions(`where role = 'coordinator' and state = 'running' order by created_at desc limit 1`); len(sess) > 0 {
+		c.setCoordSession(sess[0].ID)
+		return
+	}
+	c.setCoordSession(c.newCoordSession())
+}
+
+func (c *Core) newCoordSession() string {
+	sid := c.newSessionID()
+	_ = c.DB.InsertSession(&db.Session{ID: sid, Role: "coordinator", Model: first(c.Config().Models["coordinator"]), JSONLPath: "", State: "running", TTLs: 0})
+	return sid
+}
+
+// beginCoordTurn registers a cancelable context for the in-flight coordinator turn.
+func (c *Core) beginCoordTurn() (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(context.Background())
+	c.coordMu.Lock()
+	c.coordCancel = cancel
+	c.coordMu.Unlock()
+	return ctx, cancel
+}
+
+func (c *Core) endCoordTurn(cancel context.CancelFunc) {
+	cancel()
+	c.coordMu.Lock()
+	c.coordCancel = nil
+	c.coordMu.Unlock()
+}
+
+// RestartCoordinator closes the current coordinator session and opens a fresh one. Workers keep running.
+func (c *Core) RestartCoordinator() (string, error) {
+	c.coordMu.Lock()
+	cancel := c.coordCancel
+	c.coordMu.Unlock()
+	if cancel != nil {
+		cancel() // stop the in-flight turn; brainLoop drops it on ctx.Err()
+	}
+	old := c.coordSession()
+	sid := c.newCoordSession()
+	c.setCoordSession(sid)
+	if old != "" {
+		c.setSession(old, map[string]any{"state": "done", "pid": nil})
+		if _, err := c.DB.Exec(`update questions set session_id = ? where session_id = ? and state = 'open'`, sid, old); err != nil {
+			c.event(nil, sid, "error", "moving open questions to the fresh session: "+err.Error())
+		}
+	}
+	c.brainMu.Lock()
+	c.brainQ = nil
+	c.brainMu.Unlock()
+	c.mu.Lock()
+	c.lastCoordErr = ""
+	c.mu.Unlock()
+	c.setCoordActivity("restarted · clean session")
+	c.event(nil, sid, "state", "coordinator restarted: clean session "+sid)
+	c.wake("restart")
+	return sid, nil
+}
 
 // brainLoop wakes on events, batches them for a moment and runs one coordinator turn.
 // Mode "rules" is deterministic; mode "llm" asks the model and falls back to rules when the model is unavailable.
 func (c *Core) brainLoop() {
-	if _, err := c.DB.Session(coordSession); err != nil {
-		_ = c.DB.InsertSession(&db.Session{ID: coordSession, Role: "coordinator", Model: first(c.Config().Models["coordinator"]), JSONLPath: "", State: "running", TTLs: 0})
-	}
 	for range c.brain {
 		events := c.drainEvents()
 		c.ReloadConfig() // pick up CLI edits without a restart
 		c.setCoordActivity("turn: " + strings.Join(events, "; "))
+		sid := c.coordSession()
+		ctx, cancel := c.beginCoordTurn()
+		var err error
 		if c.Config().Coordinator.Mode == "llm" {
-			if err := c.llmTurnAny(events); err != nil {
-				c.coordError(err)
-				c.rulesTurn()
-			}
+			err = c.llmTurnAny(ctx, sid, events)
 		} else {
+			c.rulesTurn()
+		}
+		cancelled := ctx.Err() != nil
+		c.endCoordTurn(cancel)
+		if cancelled {
+			// A restart cancelled this turn; the restart already queued its own wake.
+			continue
+		}
+		if err != nil {
+			c.coordError(err)
 			c.rulesTurn()
 		}
 		c.setCoordActivity("idle · waiting for events")
@@ -44,14 +122,14 @@ func (c *Core) brainLoop() {
 
 // llmTurnAny walks the coordinator ladder (config models.coordinator, weakest/cheapest first).
 // Only when every ref failed does the turn degrade to rules.
-func (c *Core) llmTurnAny(events []string) error {
+func (c *Core) llmTurnAny(ctx context.Context, sid string, events []string) error {
 	refs := c.Config().Models["coordinator"]
 	if len(refs) == 0 {
 		return fmt.Errorf("no coordinator model configured")
 	}
 	errs := make([]string, 0, len(refs))
 	for _, ref := range refs {
-		err := c.llmTurn(ref, events)
+		err := c.llmTurn(ctx, sid, ref, events)
 		if err == nil {
 			return nil
 		}
@@ -71,7 +149,7 @@ func (c *Core) coordError(err error) {
 	if same {
 		return
 	}
-	c.event(nil, coordSession, "error", msg)
+	c.event(nil, c.coordSession(), "error", msg)
 }
 
 func first(s []string) string {
@@ -88,9 +166,9 @@ func (c *Core) rulesTurn() {
 	for _, t := range review {
 		msg, err := c.Decide(t.Key, true, "rules mode: merged without a model review")
 		if err != nil {
-			c.event(&t.ID, coordSession, "error", "review: "+err.Error())
+			c.event(&t.ID, c.coordSession(), "error", "review: "+err.Error())
 		} else {
-			c.event(&t.ID, coordSession, "tool", "review_task "+t.Key+" approve → "+msg)
+			c.event(&t.ID, c.coordSession(), "tool", "review_task "+t.Key+" approve → "+msg)
 		}
 	}
 	queued, _ := c.DB.Tasks(`where state = 'queued' order by priority, id`)
@@ -99,9 +177,9 @@ func (c *Core) rulesTurn() {
 			return
 		}
 		if err := c.RequestWorker(t.Key, "", ""); err != nil {
-			c.event(&t.ID, coordSession, "error", "request_worker: "+err.Error())
+			c.event(&t.ID, c.coordSession(), "error", "request_worker: "+err.Error())
 		} else {
-			c.event(&t.ID, coordSession, "tool", "request_worker "+t.Key)
+			c.event(&t.ID, c.coordSession(), "tool", "request_worker "+t.Key)
 		}
 	}
 }
@@ -164,7 +242,7 @@ func obj(props map[string]any, req ...string) map[string]any {
 	return map[string]any{"type": "object", "properties": props, "required": req}
 }
 
-func (c *Core) llmTurn(ref string, events []string) error {
+func (c *Core) llmTurn(ctx context.Context, sid, ref string, events []string) error {
 	spec, model, err := llm.Resolve(c.Config(), c.DB, ref)
 	if err != nil {
 		return err
@@ -180,7 +258,7 @@ func (c *Core) llmTurn(ref string, events []string) error {
 	tools := append([]llm.Tool{}, coordTools...)
 	ptools, notes := c.pool.Tools(c.Config(), c.DB)
 	for _, n := range notes {
-		c.event(nil, coordSession, "error", n)
+		c.event(nil, sid, "error", n)
 	}
 	pnames := make([]string, 0, len(ptools))
 	for n := range ptools {
@@ -197,37 +275,37 @@ func (c *Core) llmTurn(ref string, events []string) error {
 	}
 	msgs := []llm.Msg{{Role: "user", Content: []llm.Block{{Type: "text", Text: "Handle the new events."}}}}
 	for step := 0; step < 12; step++ {
-		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-		resp, err := prov.Chat(ctx, llm.Request{Model: model, System: system, Messages: msgs, Tools: tools, Params: c.Config().ModelParams[ref], Window: c.Config().ContextWindows[ref]})
+		tctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+		resp, err := prov.Chat(tctx, llm.Request{Model: model, System: system, Messages: msgs, Tools: tools, Params: c.Config().ModelParams[ref], Window: c.Config().ContextWindows[ref]})
 		cancel()
 		if err != nil {
 			return err
 		}
 		cost := llm.Cost(c.Config(), ref, resp.In, resp.Out)
 		c.tok.add(resp.Out)
-		_, _ = c.DB.Exec(`update sessions set tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, cost_usd = cost_usd + ?, model = ? where id = ?`, resp.In, resp.Out, cost, ref, coordSession)
+		_, _ = c.DB.Exec(`update sessions set tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, cost_usd = cost_usd + ?, model = ? where id = ?`, resp.In, resp.Out, cost, ref, sid)
 		msgs = append(msgs, llm.Msg{Role: "assistant", Content: resp.Content})
 		var results []llm.Block
 		end := true
 		for _, b := range resp.Content {
 			if b.Type == "text" && strings.TrimSpace(b.Text) != "" {
-				c.event(nil, coordSession, "text", b.Text)
+				c.event(nil, sid, "text", b.Text)
 			}
 			if b.Type != "tool_use" {
 				continue
 			}
 			if b.Name == "finish_turn" {
-				c.event(nil, coordSession, "state", "agent_settled")
+				c.event(nil, sid, "state", "agent_settled")
 				return nil
 			}
 			end = false
-			c.event(nil, coordSession, "tool", b.Name+" "+string(b.Input))
-			out, err := c.coordTool(b.Name, b.Input)
+			c.event(nil, sid, "tool", b.Name+" "+string(b.Input))
+			out, err := c.coordTool(sid, b.Name, b.Input)
 			res := llm.Block{Type: "tool_result", ToolUseID: b.ID, Content: out}
 			if err != nil {
 				res.Content, res.IsError = "error: "+err.Error(), true
 			}
-			c.event(nil, coordSession, "result", res.Content)
+			c.event(nil, sid, "result", res.Content)
 			results = append(results, res)
 		}
 		if end {
@@ -238,7 +316,7 @@ func (c *Core) llmTurn(ref string, events []string) error {
 	return nil
 }
 
-func (c *Core) coordTool(name string, raw json.RawMessage) (string, error) {
+func (c *Core) coordTool(sid, name string, raw json.RawMessage) (string, error) {
 	var in map[string]any
 	_ = json.Unmarshal(raw, &in)
 	s := func(k string) string { v, _ := in[k].(string); return v }
@@ -291,12 +369,12 @@ func (c *Core) coordTool(name string, raw json.RawMessage) (string, error) {
 		for _, o := range raw {
 			opts = append(opts, fmt.Sprint(o))
 		}
-		q, err := c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: coordSession, Kind: "decision", Text: s("question"), Options: opts})
+		q, err := c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: sid, Kind: "decision", Text: s("question"), Options: opts})
 		if err != nil {
 			return "", err
 		}
 		_, _ = c.DB.SetTaskIf(t.ID, map[string]any{"state": "gate"}, "queued")
-		c.event(&t.ID, coordSession, "gate", fmt.Sprintf("%s [decision] %s", q.Key, q.Text))
+		c.event(&t.ID, sid, "gate", fmt.Sprintf("%s [decision] %s", q.Key, q.Text))
 		c.notify("question", t.Key, q.Text)
 		return "asked " + q.Key, nil
 	case "abort":

@@ -250,3 +250,50 @@ func TestFailAttemptUsesConfigLimit(t *testing.T) {
 		t.Fatalf("question: %+v", qs)
 	}
 }
+
+func TestRestartCoordinatorRotatesSession(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	c.ensureCoordSession()
+	old := c.coordSession()
+	if old == "" {
+		t.Fatal("no coordinator session")
+	}
+	q, err := d.InsertQuestion(&db.Question{TaskID: 1, SessionID: old, Kind: "decision", Text: "pick", Options: []string{"a"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.wake("pending_event")
+	sid, err := c.RestartCoordinator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sid == "" || sid == old {
+		t.Fatalf("session did not rotate: %q -> %q", old, sid)
+	}
+	if s, err := d.Session(old); err != nil || s.State != "done" {
+		t.Fatalf("old session = %+v, %v", s, err)
+	}
+	if s, err := d.Session(sid); err != nil || s.Role != "coordinator" || s.State != "running" {
+		t.Fatalf("new session = %+v, %v", s, err)
+	}
+	if got, err := d.QuestionByKey(q.Key); err != nil || got.SessionID != sid {
+		t.Fatalf("open question stayed on the old session: %+v, %v", got, err)
+	}
+	if evs := c.drainEvents(); len(evs) != 1 || evs[0] != "restart" {
+		t.Fatalf("pending events not replaced by the restart wake: %v", evs)
+	}
+	agents := c.State()["agents"].([]agentView)
+	coords := 0
+	for _, a := range agents {
+		if a.Role == "coordinator" {
+			coords++
+			if a.SessionID != sid {
+				t.Fatalf("state shows stale coordinator %s", a.SessionID)
+			}
+		}
+	}
+	if coords != 1 {
+		t.Fatalf("want exactly one coordinator in state, got %d", coords)
+	}
+}

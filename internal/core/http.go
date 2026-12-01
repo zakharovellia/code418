@@ -230,6 +230,14 @@ func (c *Core) Handler(webDir string) http.Handler {
 		}
 		ok(w, c.Steer(r.PathValue("id"), b.Text))
 	})
+	api("POST /api/coordinator/restart", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		sid, err := c.RestartCoordinator()
+		if err != nil {
+			fail(w, 500, err)
+			return
+		}
+		writeJSON(w, 200, map[string]string{"session_id": sid})
+	})
 
 	// skills
 	api("GET /api/skills", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
@@ -737,7 +745,7 @@ func (c *Core) State() map[string]any {
 			k := db.TaskKey(*s.TaskID)
 			a.TaskKey = &k
 		}
-		if s.ID == coordSession {
+		if s.ID == c.coordSession() {
 			a.Activity = c.coordActivity()
 		} else if p, ok := c.procs[s.ID]; ok {
 			pid := int64(p.cmd.Process.Pid)

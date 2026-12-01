@@ -5,6 +5,7 @@ package core
 
 import (
 	"bufio"
+	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -64,8 +65,13 @@ type Core struct {
 	brain   chan struct{} // signal; events live in brainQ so a wake is never dropped
 	brainMu sync.Mutex
 	brainQ  []string
-	tok     tokRing
-	pool    *plugins.Pool // MCP clients for the coordinator; agents start their own
+
+	coordID     atomic.Pointer[string] // current coordinator session; swapped by a restart
+	coordMu     sync.Mutex             // guards coordCancel
+	coordCancel context.CancelFunc     // cancels the in-flight coordinator turn, nil when idle
+
+	tok  tokRing
+	pool *plugins.Pool // MCP clients for the coordinator; agents start their own
 
 	sidSeq       atomic.Uint64
 	lastPruned   time.Time
@@ -117,6 +123,7 @@ func (c *Core) ReloadConfig() {
 // Start recovers from a previous run and launches the reaper and the coordinator loop.
 func (c *Core) Start() {
 	c.recover()
+	c.ensureCoordSession()
 	go c.reaper()
 	go c.brainLoop()
 	c.wake("startup")
