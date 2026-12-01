@@ -65,6 +65,7 @@ export default function ReviewTab({
       session: q.session_id,
       taskKey: q.task_key,
       budget: t?.budget_usd,
+      retryKey: q.kind === 'failed' ? q.task_key : undefined,
     });
   }
   for (const t of state.tasks) {
@@ -180,19 +181,21 @@ export default function ReviewTab({
                     >
                       retry
                     </button>{' '}
-                    <button
-                      className="btn small"
-                      onClick={e => {
-                        e.stopPropagation();
-                        setEditing(r.taskKey!);
-                        setBudgetInput('');
-                      }}
-                    >
-                      $
-                    </button>
                   </>
                 )}
-                {r.retryKey && editing === r.taskKey && (
+                {r.taskKey && editing !== r.taskKey && (
+                  <button
+                    className="btn small"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setEditing(r.taskKey!);
+                      setBudgetInput('');
+                    }}
+                  >
+                    $
+                  </button>
+                )}
+                {r.taskKey && editing === r.taskKey && (
                   <>
                     <input
                       type="number"
