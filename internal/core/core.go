@@ -361,6 +361,7 @@ func (c *Core) readAgent(p *proc, r io.Reader) {
 			c.tok.add(m.OutTok)
 			_, _ = c.DB.Exec(`update sessions set tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, cost_usd = cost_usd + ?, heartbeat_at = ? where id = ?`,
 				m.In, m.OutTok, m.Cost, db.Now(), p.sess.ID)
+			_ = c.DB.AddUsage(p.sess.ID, m.Cost)
 			_, _ = c.DB.Exec(`update tasks set spent_usd = spent_usd + ? where id = ?`, m.Cost, p.taskID)
 			c.mu.Lock()
 			p.lastHB = time.Now()

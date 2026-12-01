@@ -809,10 +809,9 @@ func (c *Core) State() map[string]any {
 	if agents == nil {
 		agents = []agentView{}
 	}
-	var spent float64
 	y, m, d := time.Now().Date()
 	dayStart := time.Date(y, m, d, 0, 0, 0, 0, time.Local).UnixMilli()
-	_ = c.DB.QueryRow(`select coalesce(sum(cost_usd), 0) from sessions where updated_at >= ?`, dayStart).Scan(&spent)
+	spent := c.DB.SpentSince(dayStart)
 	counts := map[string]int{}
 	for _, t := range tasks {
 		counts[t.State]++

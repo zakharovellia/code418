@@ -40,6 +40,10 @@ create table if not exists events (
   id integer primary key, ts integer not null, task_id integer, session_id text, kind text not null, text text not null default ''
 );
 create index if not exists events_session on events(session_id, id);
+create table if not exists usage_log (
+  id integer primary key, ts integer not null, session_id text, cost_usd real not null default 0
+);
+create index if not exists usage_ts on usage_log(ts);
 create table if not exists secrets (
   id integer primary key, name text not null, scope text not null, iv blob not null, ct blob not null,
   expires_at integer, created_at integer not null, unique(name, scope)
@@ -396,10 +400,26 @@ func (d *DB) PruneEvents(days int) (int64, error) {
 		return 0, err
 	}
 	n, _ := r.RowsAffected()
+	if _, err := d.Exec(`delete from usage_log where ts < ?`, cut); err != nil {
+		return n, err
+	}
 	if _, err := d.Exec(`delete from sessions where state in ('done','killed') and updated_at < ?`, cut); err != nil {
 		return n, err
 	}
 	return n, nil
+}
+
+// AddUsage appends one spend line; the day budget sums these lines, not session rows.
+func (d *DB) AddUsage(sessionID string, cost float64) error {
+	_, err := d.Exec(`insert into usage_log (ts, session_id, cost_usd) values (?, ?, ?)`, Now(), sessionID, cost)
+	return err
+}
+
+// SpentSince sums the usage log from ts (inclusive).
+func (d *DB) SpentSince(ts int64) float64 {
+	var spent float64
+	_ = d.QueryRow(`select coalesce(sum(cost_usd), 0) from usage_log where ts >= ?`, ts).Scan(&spent)
+	return spent
 }
 
 func (d *DB) AddEvent(taskID *int64, sessionID string, kind, text string) (*Event, error) {

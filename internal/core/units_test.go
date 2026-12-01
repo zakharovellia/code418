@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"code418/internal/config"
 	"code418/internal/db"
@@ -462,4 +463,20 @@ func mustTask(t *testing.T, d *db.DB, id int64) *db.Task {
 		t.Fatal(err)
 	}
 	return x
+}
+
+func TestUsageLog(t *testing.T) {
+	d := testDB(t)
+	if err := d.AddUsage("s-1", 0.5); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.AddUsage("s-2", 0.25); err != nil {
+		t.Fatal(err)
+	}
+	if got := d.SpentSince(0); got != 0.75 {
+		t.Fatalf("SpentSince(0) = %v", got)
+	}
+	if got := d.SpentSince(time.Now().UnixMilli() + 60000); got != 0 {
+		t.Fatalf("SpentSince(future) = %v", got)
+	}
 }

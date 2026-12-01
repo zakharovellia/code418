@@ -270,13 +270,11 @@ func (c *Core) RequestWorker(key, modelRef, brief string) error {
 
 func (c *Core) coordFamily() string { return llm.Family(first(c.Config().Models["coordinator"])) }
 
-// daySpent sums the session cost for the current local day.
+// daySpent sums today's spend from the usage log; a session's row keeps its lifetime cost.
 func (c *Core) daySpent() float64 {
 	y, m, d := time.Now().Date()
 	dayStart := time.Date(y, m, d, 0, 0, 0, 0, time.Local).UnixMilli()
-	var spent float64
-	_ = c.DB.QueryRow(`select coalesce(sum(cost_usd), 0) from sessions where updated_at >= ?`, dayStart).Scan(&spent)
-	return spent
+	return c.DB.SpentSince(dayStart)
 }
 
 func (c *Core) overDayBudget() bool {

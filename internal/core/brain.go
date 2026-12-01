@@ -326,6 +326,7 @@ func (c *Core) llmTurn(ctx context.Context, sid, ref string, events []string) er
 		}
 		cost := llm.Cost(c.Config(), ref, resp.In, resp.Out)
 		c.tok.add(resp.Out)
+		_ = c.DB.AddUsage(sid, cost)
 		_, _ = c.DB.Exec(`update sessions set tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, cost_usd = cost_usd + ?, model = ? where id = ?`, resp.In, resp.Out, cost, ref, sid)
 		msgs = append(msgs, llm.Msg{Role: "assistant", Content: resp.Content})
 		var results []llm.Block
