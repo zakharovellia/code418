@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -26,15 +27,26 @@ func (c *Core) coordSession() string {
 
 func (c *Core) setCoordSession(id string) { c.coordID.Store(&id) }
 
+// rehomeOpenQuestions moves open questions from a dead coordinator session to the live one.
+func (c *Core) rehomeOpenQuestions(from, to string) {
+	if from == "" || to == "" || from == to {
+		return
+	}
+	if _, err := c.DB.Exec(`update questions set session_id = ? where session_id = ? and state = 'open'`, to, from); err != nil {
+		c.event(nil, to, "error", "moving open questions to the fresh session: "+err.Error())
+	}
+}
+
 func (c *Core) ensureCoordSession() {
 	if c.coordSession() != "" {
 		return
 	}
 	// The newest running row wins; any earlier ones are leftovers of a crash mid-restart and get closed.
-	if sess, _ := c.DB.Sessions(`where role = 'coordinator' and state = 'running' order by created_at desc, id desc`); len(sess) > 0 {
+	if sess, _ := c.DB.Sessions(`where role = 'coordinator' and state = 'running' order by created_at desc, rowid desc`); len(sess) > 0 {
 		c.setCoordSession(sess[0].ID)
 		for _, s := range sess[1:] {
 			c.setSession(s.ID, map[string]any{"state": "done"})
+			c.rehomeOpenQuestions(s.ID, sess[0].ID)
 		}
 		return
 	}
@@ -86,9 +98,7 @@ func (c *Core) RestartCoordinator() (string, error) {
 	c.setCoordSession(sid)
 	if old != "" {
 		c.setSession(old, map[string]any{"state": "done", "pid": nil})
-		if _, err := c.DB.Exec(`update questions set session_id = ? where session_id = ? and state = 'open'`, sid, old); err != nil {
-			c.event(nil, sid, "error", "moving open questions to the fresh session: "+err.Error())
-		}
+		c.rehomeOpenQuestions(old, sid)
 	}
 	c.coordMu.Unlock()
 	if cancel != nil {
@@ -107,6 +117,10 @@ func (c *Core) RestartCoordinator() (string, error) {
 // Mode "rules" is deterministic; mode "llm" asks the model and falls back to rules when the model is unavailable.
 func (c *Core) brainLoop() {
 	for range c.brain {
+		c.ensureCoordSession()
+		if c.coordSession() == "" {
+			continue // creation failed; ensureCoordSession logged it
+		}
 		events := c.drainEvents()
 		c.ReloadConfig() // pick up CLI edits without a restart
 		c.setCoordActivity("turn: " + strings.Join(events, "; "))
@@ -119,14 +133,13 @@ func (c *Core) brainLoop() {
 		}
 		cancelled := ctx.Err() != nil
 		c.endCoordTurn(cancel)
-		if cur := c.coordSession(); cur != "" && cur != sid {
-			// A restart landed mid-turn; re-home a question this turn inserted after the restart moved them.
-			if _, err := c.DB.Exec(`update questions set session_id = ? where session_id = ? and state = 'open'`, cur, sid); err != nil {
-				c.event(nil, cur, "error", "moving open questions to the fresh session: "+err.Error())
-			}
+		if cur := c.coordSession(); cur != sid {
+			c.rehomeOpenQuestions(sid, cur)
 		}
 		if cancelled {
-			// A restart cancelled this turn; the restart already queued its own wake and the events stay queued.
+			if err != nil && !errors.Is(err, context.Canceled) {
+				c.coordError(err)
+			}
 			continue
 		}
 		if err != nil {

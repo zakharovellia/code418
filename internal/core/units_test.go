@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"code418/internal/config"
@@ -333,11 +334,98 @@ func TestEnsureCoordSessionAdoptsNewestAndClosesOrphans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	q, err := d.InsertQuestion(&db.Question{TaskID: 1, SessionID: first, Kind: "decision", Text: "pick"})
+	if err != nil {
+		t.Fatal(err)
+	}
 	c.ensureCoordSession()
 	if c.coordSession() != second {
 		t.Fatalf("adopted %q, want the newest %q", c.coordSession(), second)
 	}
 	if s, err := d.Session(first); err != nil || s.State != "done" {
 		t.Fatalf("orphan %s = %+v, %v", first, s, err)
+	}
+	if got, err := d.QuestionByKey(q.Key); err != nil || got.SessionID != second {
+		t.Fatalf("orphan question = %+v, %v", got, err)
+	}
+}
+
+func TestBeginCoordTurnIsCancelledByRestart(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	c.ensureCoordSession()
+	ctx, cancel, sid := c.beginCoordTurn()
+	if sid != c.coordSession() {
+		t.Fatalf("turn sid = %q, current = %q", sid, c.coordSession())
+	}
+	next, err := c.RestartCoordinator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ctx.Err() == nil {
+		t.Fatal("a restart must cancel the registered turn")
+	}
+	if c.coordSession() != next {
+		t.Fatalf("current = %q, want %q", c.coordSession(), next)
+	}
+	c.endCoordTurn(cancel)
+}
+
+func TestRestartBeforeBeginTurnStartsOnTheFreshSession(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	c.ensureCoordSession()
+	next, err := c.RestartCoordinator()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel, sid := c.beginCoordTurn()
+	defer c.endCoordTurn(cancel)
+	if sid != next {
+		t.Fatalf("turn sid = %q, want the fresh %q", sid, next)
+	}
+	if ctx.Err() != nil {
+		t.Fatal("a turn registered after the restart must not be cancelled")
+	}
+}
+
+func TestConcurrentRestartsKeepOneRunning(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	c.ensureCoordSession()
+	var wg sync.WaitGroup
+	for i := 0; i < 2; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if _, err := c.RestartCoordinator(); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	rows, err := d.Sessions(`where role = 'coordinator' and state = 'running'`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 1 || rows[0].ID != c.coordSession() {
+		t.Fatalf("want exactly one running coordinator (%s), got %+v", c.coordSession(), rows)
+	}
+}
+
+func TestRehomeOpenQuestions(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	q, err := d.InsertQuestion(&db.Question{TaskID: 1, SessionID: "s-old", Kind: "decision", Text: "pick"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.rehomeOpenQuestions("s-old", "s-new")
+	if got, err := d.QuestionByKey(q.Key); err != nil || got.SessionID != "s-new" {
+		t.Fatalf("question = %+v, %v", got, err)
+	}
+	c.rehomeOpenQuestions("s-new", "s-new")
+	if got, _ := d.QuestionByKey(q.Key); got.SessionID != "s-new" {
+		t.Fatalf("no-op changed the question: %+v", got)
 	}
 }
