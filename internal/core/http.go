@@ -454,15 +454,17 @@ func (c *Core) Handler(webDir string) http.Handler {
 	})
 	api("PUT /api/limits", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
 		var b struct {
-			MaxSteps    *int `json:"max_steps"`
-			MaxAttempts *int `json:"max_attempts"`
+			MaxSteps      *int     `json:"max_steps"`
+			MaxAttempts   *int     `json:"max_attempts"`
+			BudgetDayUSD  *float64 `json:"budget_day_usd"`
+			BudgetTaskUSD *float64 `json:"budget_task_usd"`
 		}
 		if err := decode(r, &b); err != nil {
 			fail(w, 400, err)
 			return
 		}
-		if b.MaxSteps == nil && b.MaxAttempts == nil {
-			fail(w, 400, errors.New("max_steps or max_attempts is required"))
+		if b.MaxSteps == nil && b.MaxAttempts == nil && b.BudgetDayUSD == nil && b.BudgetTaskUSD == nil {
+			fail(w, 400, errors.New("max_steps or max_attempts or budget_day_usd or budget_task_usd is required"))
 			return
 		}
 		err := c.UpdateConfig(func(cfg *config.Config) error {
@@ -478,11 +480,26 @@ func (c *Core) Handler(webDir string) http.Handler {
 				}
 				cfg.MaxAttempts = *b.MaxAttempts
 			}
+			if b.BudgetDayUSD != nil {
+				if *b.BudgetDayUSD < 0 {
+					return fmt.Errorf("budget_day_usd must be 0 or more")
+				}
+				cfg.Budget.DayUSD = *b.BudgetDayUSD
+			}
+			if b.BudgetTaskUSD != nil {
+				if *b.BudgetTaskUSD < 0 {
+					return fmt.Errorf("budget_task_usd must be 0 or more")
+				}
+				cfg.Budget.TaskUSD = *b.BudgetTaskUSD
+			}
 			return nil
 		})
 		if err != nil {
 			fail(w, 400, err)
 			return
+		}
+		if b.BudgetDayUSD != nil && !c.overDayBudget() {
+			c.clearDayBudgetGates()
 		}
 		writeJSON(w, 200, limitsOf(c.Config()))
 	})
@@ -718,12 +735,14 @@ func (c *Core) repoList() []repoInfo {
 }
 
 type limitsInfo struct {
-	MaxSteps    int `json:"max_steps"`
-	MaxAttempts int `json:"max_attempts"`
+	MaxSteps      int     `json:"max_steps"`
+	MaxAttempts   int     `json:"max_attempts"`
+	BudgetDayUSD  float64 `json:"budget_day_usd"`
+	BudgetTaskUSD float64 `json:"budget_task_usd"`
 }
 
 func limitsOf(cfg *config.Config) limitsInfo {
-	return limitsInfo{MaxSteps: cfg.MaxSteps, MaxAttempts: cfg.MaxAttempts}
+	return limitsInfo{MaxSteps: cfg.MaxSteps, MaxAttempts: cfg.MaxAttempts, BudgetDayUSD: cfg.Budget.DayUSD, BudgetTaskUSD: cfg.Budget.TaskUSD}
 }
 
 // ---- /api/state

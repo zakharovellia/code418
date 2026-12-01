@@ -108,9 +108,12 @@ echo "   created and removed $NEW"
 
 echo "8) limits: read and update via the API"
 curl "${H[@]}" "$U/api/limits" | grep -q '"max_steps":20' || { echo "FAIL: limits read"; exit 1; }
-curl "${H[@]}" -X PUT "$U/api/limits" -d '{"max_steps":25,"max_attempts":4}' > /dev/null
+curl "${H[@]}" -X PUT "$U/api/limits" -d '{"max_steps":25,"max_attempts":4,"budget_day_usd":30,"budget_task_usd":3}' > /dev/null
 curl "${H[@]}" "$U/api/limits" | grep -q '"max_attempts":4' || { echo "FAIL: limits not updated"; exit 1; }
+curl "${H[@]}" "$U/api/limits" | grep -q '"budget_day_usd":30' || { echo "FAIL: budget_day_usd not updated"; exit 1; }
+curl "${H[@]}" "$U/api/limits" | grep -q '"budget_task_usd":3' || { echo "FAIL: budget_task_usd not updated"; exit 1; }
 grep -q '"max_steps": 25' "$CODE418_HOME/config/config.json" || { echo "FAIL: limits not persisted"; exit 1; }
+grep -q '"day_usd": 30' "$CODE418_HOME/config/config.json" || { echo "FAIL: budget_day_usd not persisted"; exit 1; }
 echo "   limits round-trip ok"
 
 echo "9) manual coordinator restart: fresh session, queue keeps moving"

@@ -314,6 +314,12 @@ func (c *Config) Validate() error {
 	if c.MaxAttempts < 1 {
 		return fmt.Errorf("max_attempts must be at least 1")
 	}
+	if c.Budget.TaskUSD < 0 {
+		return fmt.Errorf("budget.task_usd must be 0 or more")
+	}
+	if c.Budget.DayUSD < 0 {
+		return fmt.Errorf("budget.day_usd must be 0 or more")
+	}
 	return nil
 }
 
