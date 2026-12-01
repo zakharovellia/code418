@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { api, type State } from '../api';
 import { Badge, Dot, age, usd } from '../ui';
 
@@ -12,6 +13,8 @@ interface Row {
   since: number;
   cost: number;
   session?: string;
+  taskKey?: string;
+  budget?: number;
   retryKey?: string;
 }
 
@@ -60,13 +63,16 @@ export default function ReviewTab({
       since: q.created_at,
       cost: t?.spent_usd ?? 0,
       session: q.session_id,
+      taskKey: q.task_key,
+      budget: t?.budget_usd,
     });
   }
   for (const t of state.tasks) {
     if (t.state === 'failed' && !withQuestion.has(t.key)) {
       rows.push({
         key: t.key, type: 'FAILED', task: `${t.key} · ${t.repo}`, gist: firstLine(t.last_report) || t.title,
-        status: `failed · ${t.attempts} попытки`, color: 'var(--red)', review: '—', since: t.updated_at, cost: t.spent_usd, retryKey: t.key,
+        status: `failed · ${t.attempts} попытки`, color: 'var(--red)', review: '—', since: t.updated_at, cost: t.spent_usd,
+        taskKey: t.key, budget: t.budget_usd, retryKey: t.key,
       });
     }
   }
@@ -94,7 +100,7 @@ export default function ReviewTab({
         gist: `${t.merged_sha ? t.merged_sha.slice(0, 7) + ' · ' : ''}${common.gist}`,
       });
     } else if (t.state === 'aborted') {
-      rows.push({ ...common, type: 'ABORTED', color: 'var(--dim)', review: '—', status: 'остановлена' });
+      rows.push({ ...common, type: 'ABORTED', color: 'var(--dim)', review: '—', status: 'остановлена', taskKey: t.key, budget: t.budget_usd, retryKey: t.key });
     } else {
       rows.push({ ...common, type: 'SPLIT', color: 'var(--purple)', review: '—', status: `разбита · ${t.attempts} попытки` });
     }
@@ -110,6 +116,19 @@ export default function ReviewTab({
     try {
       await api.retryTask(key);
       showToast(`${key}: возвращена в очередь`);
+      onChanged();
+    } catch (e) {
+      showToast(`${key}: ${(e as Error).message}`, true);
+    }
+  };
+
+  const [editing, setEditing] = useState<string | null>(null);
+  const [budgetInput, setBudgetInput] = useState('');
+  const saveBudget = async (key: string) => {
+    try {
+      const t = await api.putTaskBudget(key, Number(budgetInput));
+      showToast(`${t.key}: бюджет $${t.budget_usd}`);
+      setEditing(null);
       onChanged();
     } catch (e) {
       showToast(`${key}: ${(e as Error).message}`, true);
@@ -150,21 +169,64 @@ export default function ReviewTab({
               </td>
               <td className="r" style={{ color: r.color }}>
                 <Dot color={r.color} /> {r.status}
-                {r.retryKey && (
-                  <button
-                    className="btn small"
-                    onClick={e => {
-                      e.stopPropagation();
-                      void retry(r.retryKey!);
-                    }}
-                  >
-                    retry
-                  </button>
+                {r.retryKey && editing !== r.taskKey && (
+                  <>
+                    <button
+                      className="btn small"
+                      onClick={e => {
+                        e.stopPropagation();
+                        void retry(r.retryKey!);
+                      }}
+                    >
+                      retry
+                    </button>{' '}
+                    <button
+                      className="btn small"
+                      onClick={e => {
+                        e.stopPropagation();
+                        setEditing(r.taskKey!);
+                        setBudgetInput('');
+                      }}
+                    >
+                      $
+                    </button>
+                  </>
+                )}
+                {r.retryKey && editing === r.taskKey && (
+                  <>
+                    <input
+                      type="number"
+                      min={0.1}
+                      step={0.5}
+                      autoFocus
+                      value={budgetInput}
+                      style={{ width: 72 }}
+                      onClick={e => e.stopPropagation()}
+                      onChange={e => setBudgetInput(e.target.value)}
+                      onKeyDown={e => {
+                        e.stopPropagation();
+                        if (e.key === 'Enter') void saveBudget(r.taskKey!);
+                        if (e.key === 'Escape') setEditing(null);
+                      }}
+                    />{' '}
+                    <button
+                      className="btn small"
+                      onClick={e => {
+                        e.stopPropagation();
+                        void saveBudget(r.taskKey!);
+                      }}
+                    >
+                      ok
+                    </button>
+                  </>
                 )}
               </td>
               <td className={`r ${r.review === 'APPROVED' ? 'green' : 'dimtext'}`}>{r.review}</td>
               <td className="r dimtext">{age(r.since)}</td>
-              <td className="r b">{usd(r.cost)}</td>
+              <td className="r b">
+                {usd(r.cost)}
+                {r.budget !== undefined ? ` / ${usd(r.budget)}` : ''}
+              </td>
             </tr>
           ))}
           {rows.length === 0 && (

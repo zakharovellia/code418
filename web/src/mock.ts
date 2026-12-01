@@ -183,7 +183,7 @@ let modelParams: ModelParams = {
   'openrouter/z-ai/glm-5.3-flash': { reasoning: { effort: 'low' } },
 };
 
-let limits: Limits = { max_steps: 250, max_attempts: 5 };
+let limits: Limits = { max_steps: 250, max_attempts: 5, budget_day_usd: 25, budget_task_usd: 2 };
 
 let repos: RepoInfo[] = [
   { name: 'trading_helper', path: '/srv/repos/trading_helper', base: 'main', remote: 'https://github.com/acme/trading_helper.git', has_token: true },
@@ -299,6 +299,15 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
       t.state = 'queued';
       emitState();
       return {};
+    }
+    if (seg[2] === 'budget') {
+      const usd = Number(b.budget_usd);
+      if (!(usd > 0)) throw new ApiError(400, 'budget must be greater than 0');
+      t.budget_usd = usd;
+      t.updated_at = Date.now();
+      pushLog(null, t.key, 'budget', `budget set to $${usd} by the operator`);
+      emitState();
+      return t;
     }
   }
   if (seg[0] === 'questions' && seg[2] === 'answer') {

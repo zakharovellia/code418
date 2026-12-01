@@ -222,6 +222,15 @@ export default function App() {
           refreshSoon();
           return;
         }
+        case 'budget': {
+          const [key, usd] = args;
+          const v = Number((usd ?? '').replace(/^\$/, ''));
+          if (!key || !Number.isFinite(v) || v <= 0) return showToast('usage: :budget <T-key> <USD>', true);
+          const t = await api.putTaskBudget(key, v);
+          showToast(`${t.key}: бюджет $${t.budget_usd}`);
+          refreshSoon();
+          return;
+        }
         case 'secret': {
           const key = args[0] ?? focusedQuestion?.key;
           const q = key ? findQuestion(key) : undefined;
@@ -246,7 +255,7 @@ export default function App() {
           return;
         }
         case 'help':
-          showToast(':task <repo> <title> · :approve <Q> <n|text> · :abort <T> · :retry <T> · :secret <Q> · :restart · :zoom · :tab <name>');
+          showToast(':task <repo> <title> · :approve <Q> <n|text> · :abort <T> · :retry <T> · :budget <T> <USD> · :secret <Q> · :restart · :zoom · :tab <name>');
           return;
         default:
           showToast(`неизвестная команда :${cmd} — :help`, true);
@@ -410,7 +419,7 @@ export default function App() {
             {tab === 'prompts' && <PromptsTab showToast={showToast} />}
             {tab === 'providers' && <ProvidersTab showToast={showToast} />}
             {tab === 'plugins' && <PluginsTab showToast={showToast} />}
-            {tab === 'limits' && <LimitsTab showToast={showToast} />}
+            {tab === 'limits' && <LimitsTab showToast={showToast} onChanged={refreshSoon} />}
           </div>
         </div>
       </div>

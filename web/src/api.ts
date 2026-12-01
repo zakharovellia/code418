@@ -139,10 +139,12 @@ export type ModelsConfig = Record<Role, string[]>;
 /** Request body fields per model ref, merged after the provider's `extra`. */
 export type ModelParams = Record<string, Record<string, unknown>>;
 
-/** Worker limits: steps per attempt and attempts per task, editable in the LIMITS tab. */
+/** Worker limits: steps per attempt, attempts per task and the budget caps, editable in the LIMITS tab. */
 export interface Limits {
   max_steps: number;
   max_attempts: number;
+  budget_day_usd: number;
+  budget_task_usd: number;
 }
 
 /** MCP server whose tools are given to agents of `roles` as "<plugin>__<tool>". */
@@ -289,6 +291,7 @@ export const api = {
   task: (key: string) => req<Task>('GET', `/api/tasks/${e(key)}`),
   abortTask: (key: string) => req<Empty>('POST', `/api/tasks/${e(key)}/abort`),
   retryTask: (key: string) => req<Empty>('POST', `/api/tasks/${e(key)}/retry`),
+  putTaskBudget: (key: string, budget_usd: number) => req<Task>('POST', `/api/tasks/${e(key)}/budget`, { budget_usd }),
 
   answer: (qkey: string, answer: string) => req<Empty>('POST', `/api/questions/${e(qkey)}/answer`, { answer }),
   steer: (session: string, text: string) => req<Empty>('POST', `/api/sessions/${e(session)}/steer`, { text }),
