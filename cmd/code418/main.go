@@ -14,6 +14,7 @@ import (
 	"os/exec"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -35,7 +36,7 @@ const usage = `code418 — agent coordinator
   serve [--web DIR] [--addr HOST:PORT]      run the core, HTTP API and web UI (CODE418_ADDR also sets the address)
   coordinator restart                       restart the coordinator with a clean session (workers keep running)
   task add <repo> <title> [--body B] [--priority N] [--budget USD]
-  task list
+  task list | budget <T-key> <USD>
   repo add <name> <path> [--base main] [--remote URL] [--token] | list | rm <name>
                                             missing path is cloned from --remote or git-initialized
   provider add <name> [--kind openai|anthropic] [--url URL] [--key] [--key-env VAR] [--extra JSON]
@@ -219,6 +220,15 @@ func taskCmd(cfg *config.Config, d *db.DB, args []string) {
 		for _, t := range ts {
 			fmt.Printf("%-6s %-8s P%d %-16s %s\n", t.Key, t.State, t.Priority, t.Repo, t.Title)
 		}
+	case "budget":
+		fs := flag.NewFlagSet("task", flag.ExitOnError)
+		pos := flags(args[1:], fs)
+		need(pos, 2, "task budget <T-key> <USD>")
+		usd, err := strconv.ParseFloat(pos[1], 64)
+		check(err)
+		b, err := api(cfg, "POST", "/api/tasks/"+pos[0]+"/budget", map[string]any{"budget_usd": usd})
+		check(err)
+		fmt.Println(string(b))
 	}
 }
 

@@ -116,7 +116,7 @@ interface SecretInfo { name: string; scope: string; expires_at: number | null } 
 
 type ModelsConfig = Record<Role, string[]>;   // ref "<provider>/<model>", от слабой к сильной; воркеры семейства координатора пропускаются
 type ModelParams = Record<string, Record<string, unknown>>;   // ref -> поля тела запроса, например {"reasoning": {"effort": "low"}}
-type Limits = { max_steps: number; max_attempts: number };   // шаги воркера на попытку и попыток на задачу
+type Limits = { max_steps: number; max_attempts: number; budget_day_usd: number; budget_task_usd: number };   // шаги воркера на попытку, попыток на задачу, дневной лимит расходов и бюджет по умолчанию (0 = без ограничения)
 ```
 
 ## Эндпоинты
@@ -130,6 +130,7 @@ type Limits = { max_steps: number; max_attempts: number };   // шаги вор�
 | `GET /api/tasks/:key` | | `Task` |
 | `POST /api/tasks/:key/abort` | | `{}` |
 | `POST /api/tasks/:key/retry` | | `{}` — вернуть `failed`/`aborted` в очередь |
+| `POST /api/tasks/:key/budget` | `{budget_usd}` | `Task` — изменить бюджет задачи; задача с исчерпанным бюджетом снова может запуститься |
 | `POST /api/questions/:key/answer` | `{answer: string}` | `{}`. Для `decision` — текст варианта или свой текст. Для `secret` — значение секрета (шифруется, в логи не попадает). Для `budget` — новая сумма в $ или `"stop"` |
 | `POST /api/sessions/:id/steer` | `{text}` | `{}` |
 | `POST /api/coordinator/restart` | | `{"session_id": "s-…"}` — перезапуск координатора с чистой сессией; воркеры и задачи не затрагиваются |
@@ -150,7 +151,7 @@ type Limits = { max_steps: number; max_attempts: number };   // шаги вор�
 | `GET /api/model-params` | | `ModelParams` |
 | `PUT /api/model-params` | `ModelParams` | `ModelParams`. По ключу-ref модели; значения подмешиваются в тело запроса после `extra` провайдера, так что могут переопределить `max_tokens`, `reasoning` и прочее |
 | `GET /api/limits` | | `Limits` |
-| `PUT /api/limits` | `{max_steps?, max_attempts?}` | `Limits`. Действует для сессий, запущенных после сохранения |
+| `PUT /api/limits` | `{max_steps?, max_attempts?, budget_day_usd?, budget_task_usd?}` | `Limits`. Бюджеты: 0 — без ограничения. Действует для сессий, запущенных после сохранения |
 | `GET /api/plugins` | | `Plugin[]` |
 | `PUT /api/plugins/:name` | `Plugin` без `name`. Ровно одно из `command` или `url`. Значение `"••••"` в env/headers оставляет сохранённое | `Plugin[]` |
 | `DELETE /api/plugins/:name` | | `{}` |

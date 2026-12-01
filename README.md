@@ -22,6 +22,7 @@ An agent coordinator for a queue of coding tasks. It gives each task to a subage
 - **Model ladder.** Models per role, weakest first. A second failed attempt moves the task to a stronger model; when the attempt limit runs out (default 5), the task goes to you.
 - **Limits.** Steps per worker attempt and attempts per task are editable in the LIMITS tab and stored in config.json (defaults: 250 and 5).
 - **Gates.** `ask_human` for decisions, `request_secret` for credentials, and budget limits per task and per day.
+- **Budgets.** Every task has a spend cap; `:budget <T-key> <USD>`, the REVIEW tab, `POST /api/tasks/:key/budget`, and `code418 task budget` change it after creation. The daily cap and the default task budget live in the LIMITS tab.
 - **Providers.** Anthropic and any OpenAI-compatible endpoint: OpenAI, OpenRouter, DeepSeek, Gemini, Mistral, xAI, Groq, and local vLLM, Ollama, or LM Studio.
 - **MCP plugins.** Any MCP server becomes tools for the roles you choose, named `<plugin>__<tool>`. Secrets in env and headers are substituted at start and masked in output.
 - **Skills.** Install SKILL.md bundles from git or a directory. The system prompt carries a one-line catalog, and the model loads the full skill when the task matches.
