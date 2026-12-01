@@ -221,6 +221,7 @@ func (c *Core) RequestWorker(key, modelRef, brief string) error {
 	if err := spawneableBudget(t); err != nil {
 		_, _ = c.DB.SetTaskIf(t.ID, map[string]any{"state": "failed", "last_report": err.Error()}, "queued")
 		c.event(&t.ID, "", "state", err.Error())
+		c.notify("failed", t.Key, err.Error())
 		return err
 	}
 	if c.overDayBudget() {
@@ -270,7 +271,6 @@ func (c *Core) RequestWorker(key, modelRef, brief string) error {
 
 func (c *Core) coordFamily() string { return llm.Family(first(c.Config().Models["coordinator"])) }
 
-// daySpent sums today's spend from the usage log; a session's row keeps its lifetime cost.
 func (c *Core) daySpent() float64 {
 	y, m, d := time.Now().Date()
 	dayStart := time.Date(y, m, d, 0, 0, 0, 0, time.Local).UnixMilli()
@@ -282,8 +282,12 @@ func (c *Core) overDayBudget() bool {
 	return limit > 0 && c.daySpent() >= limit
 }
 
-// gateDayBudget parks a queued task and asks once for a higher daily limit.
+const dailyBudgetPrefix = "Daily budget"
+
 func (c *Core) gateDayBudget(t *db.Task) {
+	if !c.overDayBudget() {
+		return
+	}
 	var open int
 	_ = c.DB.QueryRow(`select count(*) from questions where task_id = ? and kind = 'budget' and state = 'open'`, t.ID).Scan(&open)
 	_, _ = c.DB.SetTaskIf(t.ID, map[string]any{"state": "gate"}, "queued")
@@ -291,13 +295,16 @@ func (c *Core) gateDayBudget(t *db.Task) {
 		return
 	}
 	_, _ = c.DB.InsertQuestion(&db.Question{TaskID: t.ID, SessionID: c.coordSession(), Kind: "budget",
-		Text: "Daily budget reached. Raise the daily limit in $, or stop.", Options: []string{"stop"}})
+		Text: dailyBudgetPrefix + " reached. Raise the daily limit in $, or stop.", Options: []string{"stop"}})
 	c.notify("budget", t.Key, "daily budget reached")
 }
 
 // clearDayBudgetGates frees tasks parked on a daily-budget gate once a raised limit leaves headroom.
 func (c *Core) clearDayBudgetGates() {
-	qs, _ := c.DB.Questions(`where kind = 'budget' and state = 'open' and text like 'Daily budget%'`)
+	if c.overDayBudget() {
+		return
+	}
+	qs, _ := c.DB.Questions(`where kind = 'budget' and state = 'open' and text like ?`, dailyBudgetPrefix+"%")
 	closed := false
 	for _, q := range qs {
 		r, err := c.DB.Exec(`update questions set state = 'answered', answer = 'daily limit raised', answered_at = ? where id = ? and state = 'open'`, db.Now(), q.ID)
@@ -389,7 +396,7 @@ func (c *Core) Abort(key string) error {
 		}
 	}
 	_, _ = c.DB.Exec(`update questions set state = 'answered', answer = 'aborted', answered_at = ? where task_id = ? and state = 'open'`, db.Now(), t.ID)
-	_, _ = c.DB.Exec(`update sessions set state = 'killed' where task_id = ? and state = 'hibernated'`, t.ID)
+	_, _ = c.DB.Exec(`update sessions set state = 'killed', updated_at = ? where task_id = ? and state = 'hibernated'`, db.Now(), t.ID)
 	c.setTask(t.ID, map[string]any{"state": "aborted"})
 	if t.Worktree != nil {
 		repo := c.Config().Repos[t.Repo]
@@ -429,21 +436,29 @@ func (c *Core) SetTaskBudget(key string, usd float64) (*db.Task, error) {
 	if t.State == "merged" || t.State == "split" {
 		return nil, fmt.Errorf("%s is %s; its budget no longer matters", key, t.State)
 	}
+	if t.SpentUSD > 0 && usd <= t.SpentUSD {
+		return nil, fmt.Errorf("budget must be above the $%.2f already spent", t.SpentUSD)
+	}
 	// The open gate owns the resume: answering it unpauses the worker, a plain write would strand it.
-	qs, _ := c.DB.Questions(`where task_id = ? and kind = 'budget' and state = 'open' and text not like 'Daily budget%' limit 1`, t.ID)
-	if len(qs) > 0 && usd > t.SpentUSD {
-		if err := c.Answer(qs[0].Key, strconv.FormatFloat(usd, 'f', 2, 64)); err != nil {
+	qs, _ := c.DB.Questions(`where task_id = ? and kind = 'budget' and state in ('open','answering') and text not like ? limit 1`, t.ID, dailyBudgetPrefix+"%")
+	if len(qs) > 0 {
+		if qs[0].State == "answering" {
+			return nil, fmt.Errorf("the budget question for %s is already being answered", key)
+		}
+		if err := c.Answer(qs[0].Key, strconv.FormatFloat(usd, 'f', -1, 64)); err != nil {
 			return nil, err
 		}
 		return c.DB.Task(t.ID)
-	}
-	if t.State == "queued" {
-		c.wake("task_budget " + key)
 	}
 	if err := c.DB.SetTask(t.ID, map[string]any{"budget_usd": usd}); err != nil {
 		return nil, err
 	}
 	c.event(&t.ID, "", "budget", fmt.Sprintf("budget set to $%.2f by the operator (spent $%.2f)", usd, t.SpentUSD))
+	if t.State == "queued" {
+		c.wake("task_budget " + key)
+	} else {
+		c.changed()
+	}
 	return c.DB.Task(t.ID)
 }
 
@@ -499,17 +514,17 @@ func (c *Core) Answer(key, answer string) error {
 			return nil
 		}
 		v, err := strconv.ParseFloat(strings.TrimPrefix(strings.TrimSpace(answer), "$"), 64)
-		if strings.HasPrefix(q.Text, "Daily budget") {
-			if err != nil || v <= 0 {
+		if strings.HasPrefix(q.Text, dailyBudgetPrefix) {
+			if err != nil || v <= c.daySpent() {
 				_ = c.DB.ReopenQuestion(q.ID)
-				return fmt.Errorf("answer with a new daily limit in $, or \"stop\"")
+				return fmt.Errorf("answer with a daily limit above the $%.2f already spent today, or \"stop\"", c.daySpent())
 			}
 			if err := c.UpdateConfig(func(cfg *config.Config) error { cfg.Budget.DayUSD = v; return nil }); err != nil {
 				_ = c.DB.ReopenQuestion(q.ID)
 				return err
 			}
 			_, _ = c.DB.Exec(`update questions set state = 'answered', answer = ?, answered_at = ? where id = ?`, stored, db.Now(), q.ID)
-			c.setTask(t.ID, map[string]any{"state": "queued"})
+			_, _ = c.DB.SetTaskIf(t.ID, map[string]any{"state": "queued"}, "gate")
 			c.clearDayBudgetGates()
 			c.wake("budget_raised " + key)
 			return nil
@@ -549,8 +564,10 @@ func (c *Core) Answer(key, answer string) error {
 	}
 	t, _ = c.DB.Task(t.ID)
 	if _, err := c.spawn(t, sess.Role, sess.Model, "", sess, result); err != nil {
-		_ = c.DB.ReopenQuestion(q.ID)
-		c.setTask(t.ID, map[string]any{"state": "gate"})
+		if cur, err := c.DB.Task(t.ID); err == nil && cur.State == "gate" {
+			_ = c.DB.ReopenQuestion(q.ID)
+			c.setTask(t.ID, map[string]any{"state": "gate"})
+		}
 		return err
 	}
 	_, _ = c.DB.SetTaskIf(t.ID, map[string]any{"state": "running"}, "gate")

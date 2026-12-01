@@ -409,13 +409,11 @@ func (d *DB) PruneEvents(days int) (int64, error) {
 	return n, nil
 }
 
-// AddUsage appends one spend line; the day budget sums these lines, not session rows.
 func (d *DB) AddUsage(sessionID string, cost float64) error {
 	_, err := d.Exec(`insert into usage_log (ts, session_id, cost_usd) values (?, ?, ?)`, Now(), sessionID, cost)
 	return err
 }
 
-// SpentSince sums the usage log from ts (inclusive).
 func (d *DB) SpentSince(ts int64) float64 {
 	var spent float64
 	_ = d.QueryRow(`select coalesce(sum(cost_usd), 0) from usage_log where ts >= ?`, ts).Scan(&spent)

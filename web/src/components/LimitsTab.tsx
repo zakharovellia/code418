@@ -26,7 +26,6 @@ export default function LimitsTab({ showToast, onChanged }: { showToast: ShowToa
     if (!limits) return;
     const day = Number(dayBudget);
     const task = Number(taskBudget);
-    // An empty field must not read as 0 ("no cap"); the operator has to type the number.
     if (!dayBudget.trim() || !taskBudget.trim() || !Number.isFinite(day) || day < 0 || !Number.isFinite(task) || task < 0) {
       return showToast('бюджеты: введите число 0 или больше', true);
     }

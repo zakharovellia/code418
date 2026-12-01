@@ -447,6 +447,9 @@ func TestSetTaskBudget(t *testing.T) {
 	if _, err := c.SetTaskBudget(ts.Key, 0); err == nil {
 		t.Fatal("zero budget accepted")
 	}
+	if _, err := c.SetTaskBudget(ts.Key, 0.5); err == nil {
+		t.Fatal("budget below the spent amount accepted")
+	}
 	got, err := c.SetTaskBudget(ts.Key, 4)
 	if err != nil || got.BudgetUSD != 4 {
 		t.Fatalf("got %+v, %v", got, err)
@@ -478,5 +481,29 @@ func TestUsageLog(t *testing.T) {
 	}
 	if got := d.SpentSince(time.Now().UnixMilli() + 60000); got != 0 {
 		t.Fatalf("SpentSince(future) = %v", got)
+	}
+}
+
+func TestClearDayBudgetGates(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	ts, _, err := d.InsertTask(db.NewTask{Repo: "r", Title: "t", BudgetUSD: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := d.SetTaskIf(ts.ID, map[string]any{"state": "gate"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	q, err := d.InsertQuestion(&db.Question{TaskID: ts.ID, SessionID: "s-coord-x", Kind: "budget",
+		Text: dailyBudgetPrefix + " reached. Raise the daily limit in $, or stop.", Options: []string{"stop"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.clearDayBudgetGates()
+	if got, _ := d.QuestionByKey(q.Key); got.State != "answered" {
+		t.Fatalf("question state = %s, want answered", got.State)
+	}
+	if got, _ := d.Task(ts.ID); got.State != "queued" {
+		t.Fatalf("task state = %s, want queued", got.State)
 	}
 }

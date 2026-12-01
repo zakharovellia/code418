@@ -75,6 +75,7 @@ type Core struct {
 
 	sidSeq       atomic.Uint64
 	lastPruned   time.Time
+	lastDayGate  time.Time
 	lastCoordErr string // last coordinator failure already written to the session log
 	coordActMu   sync.Mutex
 	coordAct     string // what the coordinator is doing, shown on the coordinator pane
@@ -361,7 +362,9 @@ func (c *Core) readAgent(p *proc, r io.Reader) {
 			c.tok.add(m.OutTok)
 			_, _ = c.DB.Exec(`update sessions set tokens_in = tokens_in + ?, tokens_out = tokens_out + ?, cost_usd = cost_usd + ?, heartbeat_at = ? where id = ?`,
 				m.In, m.OutTok, m.Cost, db.Now(), p.sess.ID)
-			_ = c.DB.AddUsage(p.sess.ID, m.Cost)
+			if m.Cost > 0 {
+				_ = c.DB.AddUsage(p.sess.ID, m.Cost)
+			}
 			_, _ = c.DB.Exec(`update tasks set spent_usd = spent_usd + ? where id = ?`, m.Cost, p.taskID)
 			c.mu.Lock()
 			p.lastHB = time.Now()
@@ -457,6 +460,12 @@ func (c *Core) reaper() {
 			c.lastPruned = time.Now()
 			if n, err := c.DB.PruneEvents(30); err == nil && n > 0 {
 				c.event(nil, "", "state", fmt.Sprintf("pruned %d old log lines and finished sessions", n))
+			}
+		}
+		if time.Since(c.lastDayGate) > time.Minute {
+			c.lastDayGate = time.Now()
+			if !c.overDayBudget() {
+				c.clearDayBudgetGates()
 			}
 		}
 	}

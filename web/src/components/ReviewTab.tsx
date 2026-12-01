@@ -63,7 +63,7 @@ export default function ReviewTab({
       since: q.created_at,
       cost: t?.spent_usd ?? 0,
       session: q.session_id,
-      taskKey: q.task_key,
+      taskKey: q.kind === 'budget' && q.text.startsWith('Daily budget') ? undefined : q.task_key,
       budget: t?.budget_usd,
       retryKey: q.kind === 'failed' ? q.task_key : undefined,
     });
@@ -125,14 +125,20 @@ export default function ReviewTab({
 
   const [editing, setEditing] = useState<string | null>(null);
   const [budgetInput, setBudgetInput] = useState('');
+  const [budgetBusy, setBudgetBusy] = useState(false);
   const saveBudget = async (key: string) => {
+    const v = Number(budgetInput);
+    if (!Number.isFinite(v) || v <= 0) return showToast('бюджет: введите число больше 0', true);
+    setBudgetBusy(true);
     try {
-      const t = await api.putTaskBudget(key, Number(budgetInput));
+      const t = await api.putTaskBudget(key, v);
       showToast(`${t.key}: бюджет $${t.budget_usd}`);
       setEditing(null);
       onChanged();
     } catch (e) {
       showToast(`${key}: ${(e as Error).message}`, true);
+    } finally {
+      setBudgetBusy(false);
     }
   };
 
@@ -168,7 +174,7 @@ export default function ReviewTab({
               <td className="r dimtext gist" title={r.gist}>
                 {r.gist}
               </td>
-              <td className="r" style={{ color: r.color }}>
+              <td className="r" style={{ color: r.color }} onClick={editing === r.taskKey ? e => e.stopPropagation() : undefined}>
                 <Dot color={r.color} /> {r.status}
                 {r.retryKey && editing !== r.taskKey && (
                   <>
@@ -200,7 +206,7 @@ export default function ReviewTab({
                     <input
                       type="number"
                       min={0.1}
-                      step={0.5}
+                      step="any"
                       autoFocus
                       value={budgetInput}
                       style={{ width: 72 }}
@@ -214,6 +220,7 @@ export default function ReviewTab({
                     />{' '}
                     <button
                       className="btn small"
+                      disabled={budgetBusy}
                       onClick={e => {
                         e.stopPropagation();
                         void saveBudget(r.taskKey!);
@@ -228,7 +235,7 @@ export default function ReviewTab({
               <td className="r dimtext">{age(r.since)}</td>
               <td className="r b">
                 {usd(r.cost)}
-                {r.budget !== undefined ? ` / ${usd(r.budget)}` : ''}
+                {r.budget ? ` / ${usd(r.budget)}` : ''}
               </td>
             </tr>
           ))}

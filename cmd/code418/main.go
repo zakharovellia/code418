@@ -9,7 +9,9 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -164,7 +166,10 @@ func api(cfg *config.Config, method, path string, body any) ([]byte, error) {
 	}
 	var r io.Reader
 	if body != nil {
-		b, _ := json.Marshal(body)
+		b, err := json.Marshal(body)
+		if err != nil {
+			return nil, err
+		}
 		r = bytes.NewReader(b)
 	}
 	req, _ := http.NewRequest(method, "http://"+config.ClientAddr(cfg)+path, r)
@@ -200,7 +205,7 @@ func coordinatorCmd(cfg *config.Config, args []string) {
 }
 
 func taskCmd(cfg *config.Config, d *db.DB, args []string) {
-	need(args, 1, "task add|list")
+	need(args, 1, "task add|list|budget")
 	switch args[0] {
 	case "add":
 		fs := flag.NewFlagSet("task", flag.ExitOnError)
@@ -224,9 +229,13 @@ func taskCmd(cfg *config.Config, d *db.DB, args []string) {
 		fs := flag.NewFlagSet("task", flag.ExitOnError)
 		pos := flags(args[1:], fs)
 		need(pos, 2, "task budget <T-key> <USD>")
-		usd, err := strconv.ParseFloat(pos[1], 64)
+		usd, err := strconv.ParseFloat(strings.TrimPrefix(pos[1], "$"), 64)
 		check(err)
-		b, err := api(cfg, "POST", "/api/tasks/"+pos[0]+"/budget", map[string]any{"budget_usd": usd})
+		if !(usd > 0) || math.IsInf(usd, 0) {
+			fmt.Fprintln(os.Stderr, "usage: code418 task budget <T-key> <USD>")
+			os.Exit(2)
+		}
+		b, err := api(cfg, "POST", "/api/tasks/"+url.PathEscape(pos[0])+"/budget", map[string]any{"budget_usd": usd})
 		check(err)
 		fmt.Println(string(b))
 	}
