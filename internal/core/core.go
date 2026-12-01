@@ -66,8 +66,8 @@ type Core struct {
 	brainMu sync.Mutex
 	brainQ  []string
 
-	coordID     atomic.Pointer[string] // current coordinator session; swapped by a restart
-	coordMu     sync.Mutex             // guards coordCancel
+	coordID     atomic.Pointer[string] // current coordinator session
+	coordMu     sync.Mutex             // serializes a restart with beginCoordTurn; guards coordCancel
 	coordCancel context.CancelFunc     // cancels the in-flight coordinator turn, nil when idle
 
 	tok  tokRing

@@ -333,10 +333,6 @@ func TestEnsureCoordSessionAdoptsNewestAndClosesOrphans(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// created_at has millisecond resolution; pin the order so the test does not depend on insert timing.
-	if _, err := d.Exec(`update sessions set created_at = created_at + 1 where id = ?`, second); err != nil {
-		t.Fatal(err)
-	}
 	c.ensureCoordSession()
 	if c.coordSession() != second {
 		t.Fatalf("adopted %q, want the newest %q", c.coordSession(), second)

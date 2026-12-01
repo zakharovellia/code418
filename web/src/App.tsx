@@ -142,7 +142,6 @@ export default function App() {
     [showToast, refreshSoon],
   );
 
-  /** Restarts the coordinator with a clean session; workers keep running. */
   const restartCoordinator = useCallback(async () => {
     try {
       const r = await api.restartCoordinator();

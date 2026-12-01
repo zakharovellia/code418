@@ -17,7 +17,6 @@ import (
 	"code418/internal/skills"
 )
 
-// coordSession returns the current coordinator session id (empty only before Start/ensureCoordSession).
 func (c *Core) coordSession() string {
 	if p := c.coordID.Load(); p != nil {
 		return *p
@@ -27,7 +26,6 @@ func (c *Core) coordSession() string {
 
 func (c *Core) setCoordSession(id string) { c.coordID.Store(&id) }
 
-// ensureCoordSession adopts the newest running coordinator session (it survives a core restart) or creates one.
 func (c *Core) ensureCoordSession() {
 	if c.coordSession() != "" {
 		return
@@ -57,8 +55,7 @@ func (c *Core) createCoordSession() (string, error) {
 	return sid, nil
 }
 
-// beginCoordTurn registers a cancelable context for a new turn and returns the session it belongs to.
-// The session is read under coordMu, so a concurrent restart either cancels this turn or lands first.
+// The session id is read under coordMu, so a restart cannot land between the cancel registration and the session swap.
 func (c *Core) beginCoordTurn() (context.Context, context.CancelFunc, string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.coordMu.Lock()
@@ -95,7 +92,7 @@ func (c *Core) RestartCoordinator() (string, error) {
 	}
 	c.coordMu.Unlock()
 	if cancel != nil {
-		cancel() // stop the in-flight turn; brainLoop drops it on ctx.Err()
+		cancel()
 	}
 	c.mu.Lock()
 	c.lastCoordErr = ""
@@ -151,7 +148,7 @@ func (c *Core) llmTurnAny(ctx context.Context, sid string, events []string) erro
 	errs := make([]string, 0, len(refs))
 	for _, ref := range refs {
 		if ctx.Err() != nil {
-			return ctx.Err() // a restart cancelled the turn; do not walk the rest of the ladder
+			return ctx.Err()
 		}
 		err := c.llmTurn(ctx, sid, ref, events)
 		if err == nil {
@@ -333,7 +330,7 @@ func (c *Core) llmTurn(ctx context.Context, sid, ref string, events []string) er
 			}
 			end = false
 			if ctx.Err() != nil {
-				return ctx.Err() // a restart cancelled the turn; run no further tool calls
+				return ctx.Err()
 			}
 			c.event(nil, sid, "tool", b.Name+" "+string(b.Input))
 			out, err := c.coordTool(ctx, sid, b.Name, b.Input)
