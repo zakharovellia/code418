@@ -232,7 +232,7 @@ func (c *Core) freeSlotsLocked() int {
 
 func (c *Core) stateSnapshot() string {
 	var b strings.Builder
-	tasks, _ := c.DB.Tasks(`where state not in ('merged','aborted') order by priority, id`)
+	tasks, _ := c.DB.Tasks(`where state not in ('merged','aborted','split') order by priority, id`)
 	fmt.Fprintf(&b, "Slots: %d free of %d.\n", c.freeSlotsLocked(), c.Config().Slots)
 	fmt.Fprintf(&b, "Worker models (weakest first, never your own family): %s\n", strings.Join(c.WorkerModels(), ", "))
 	if qs, err := c.DB.Questions(`where state = 'open' order by id`); err == nil && len(qs) > 0 {
