@@ -268,6 +268,39 @@ func TestFailAttemptUsesConfigLimit(t *testing.T) {
 	}
 }
 
+// The UI treats split as a finished container (FINISHED_STATES in web/src/ui.tsx); the snapshot must too,
+// or the coordinator re-reads the parent's RFC and probes its closed subtasks on every restart.
+func TestStateSnapshotSkipsSplitParentsAndClosedTasks(t *testing.T) {
+	d := testDB(t)
+	c := New(config.Default(), d)
+	parent, _, err := d.InsertTask(db.NewTask{Repo: "r", Title: "RFC with steps"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kids, err := c.SplitTask(parent.Key, []db.NewTask{{Title: "step one"}, {Title: "step two"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, k := range kids {
+		if err := c.Abort(k.Key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	open, _, err := d.InsertTask(db.NewTask{Repo: "r", Title: "still open"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snap := c.stateSnapshot()
+	for _, bad := range []string{"- " + parent.Key + " [split]", "- " + kids[0].Key + " [aborted]"} {
+		if strings.Contains(snap, bad) {
+			t.Fatalf("snapshot lists finished work %q:\n%s", bad, snap)
+		}
+	}
+	if !strings.Contains(snap, "- "+open.Key+" [queued]") {
+		t.Fatalf("snapshot hides the open task:\n%s", snap)
+	}
+}
+
 func TestRestartCoordinatorRotatesSession(t *testing.T) {
 	d := testDB(t)
 	c := New(config.Default(), d)
