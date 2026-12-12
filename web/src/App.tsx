@@ -207,84 +207,84 @@ export default function App() {
     const runColon = async () => {
       try {
         switch (cmd) {
-        case 'task': {
-          const [repo, ...title] = args;
-          if (!repo || !title.length) return showToast('usage: :task <repo> <title…>', true);
-          const uploading = pending.filter(a => a.status === 'uploading');
-          if (uploading.length) return showToast(`дождитесь загрузки вложений: ${uploading.map(a => a.name).join(', ')}`, true);
-          const ready = pending.filter(a => a.status === 'ready');
-          const t = await api.createTask(ready.length ? { repo, title: title.join(' '), attachment_ids: ready.map(a => a.id) } : { repo, title: title.join(' ') });
-          if (ready.length) {
-            setPending(ps => ps.filter(a => a.status !== 'ready'));
-            showToast(`${t.key} поставлена в очередь · прикреплено файлов: ${ready.length}`);
-          } else {
-            showToast(`${t.key} поставлена в очередь · ${t.repo}`);
+          case 'task': {
+            const [repo, ...title] = args;
+            if (!repo || !title.length) return showToast('usage: :task <repo> <title…>', true);
+            const uploading = pending.filter(a => a.status === 'uploading');
+            if (uploading.length) return showToast(`дождитесь загрузки вложений: ${uploading.map(a => a.name).join(', ')}`, true);
+            const ready = pending.filter(a => a.status === 'ready');
+            const t = await api.createTask(ready.length ? { repo, title: title.join(' '), attachment_ids: ready.map(a => a.id) } : { repo, title: title.join(' ') });
+            if (ready.length) {
+              setPending(ps => ps.filter(a => a.status !== 'ready'));
+              showToast(`${t.key} поставлена в очередь · прикреплено файлов: ${ready.length}`);
+            } else {
+              showToast(`${t.key} поставлена в очередь · ${t.repo}`);
+            }
+            refreshSoon();
+            return;
           }
-          refreshSoon();
-          return;
-        }
-        case 'approve': {
-          const [key, ...rest] = args;
-          if (!key) return showToast('usage: :approve <Q-key|T-key> <n|text>', true);
-          const q = findQuestion(key);
-          if (!q) return showToast(`${key}: нет открытого вопроса`, true);
-          if (q.kind === 'secret') return showToast(`${q.key} — секрет, используйте :secret ${q.key}`, true);
-          let ans = rest.join(' ');
-          const n = Number(ans);
-          // For a budget question a number is the new limit, not an option index.
-          const picksOption = q.kind === 'decision' || q.kind === 'failed';
-          if (picksOption && ans && Number.isInteger(n) && n >= 1 && n <= q.options.length) ans = q.options[n - 1];
-          if (!ans) ans = q.recommendation ?? '';
-          if (!ans) return showToast(`usage: :approve ${q.key} <n|text>`, true);
-          await answer(q, ans);
-          return;
-        }
-        case 'cancel':
-        case 'retry': {
-          const key = args[0];
-          if (!key) return showToast(`usage: :${cmd} <T-key>`, true);
-          await (cmd === 'cancel' ? api.cancelTask(key) : api.retryTask(key));
-          showToast(`${key}: ${cmd === 'cancel' ? 'отменена' : 'возвращена в очередь'}`);
-          refreshSoon();
-          return;
-        }
-        case 'budget': {
-          const [key, usd] = args;
-          const v = Number((usd ?? '').replace(/^\$/, ''));
-          if (!key || !Number.isFinite(v) || v <= 0) return showToast('usage: :budget <T-key> <USD>', true);
-          const t = await api.putTaskBudget(key, v);
-          showToast(`${t.key}: бюджет $${t.budget_usd}`);
-          refreshSoon();
-          return;
-        }
-        case 'secret': {
-          const key = args[0] ?? focusedQuestion?.key;
-          const q = key ? findQuestion(key) : undefined;
-          if (!q || q.kind !== 'secret') return showToast(`${key ?? '?'}: нет открытого запроса секрета`, true);
-          setCmdMode({ kind: 'secret', qkey: q.key, name: q.secret_name ?? q.key });
-          goToAgent(q.session_id);
-          return;
-        }
-        case 'restart': {
-          if (args.length) return showToast('usage: :restart', true);
-          await restartCoordinator();
-          return;
-        }
-        case 'zoom':
-          if (page < 0) setTab('main:0');
-          setZoom(z => !z);
-          return;
-        case 'tab': {
-          const t = tabByName(args.join(''));
-          if (!t) return showToast('usage: :tab main|main2|agents|review|skills|plugins|prompts|providers|limits', true);
-          setTab(t);
-          return;
-        }
-        case 'help':
-          showToast(':task <repo> <title> · :approve <Q> <n|text> · :cancel <T> · :retry <T> · :budget <T> <USD> · :secret <Q> · :restart · :zoom · :tab <name>');
-          return;
-        default:
-          showToast(`неизвестная команда :${cmd} — :help`, true);
+          case 'approve': {
+            const [key, ...rest] = args;
+            if (!key) return showToast('usage: :approve <Q-key|T-key> <n|text>', true);
+            const q = findQuestion(key);
+            if (!q) return showToast(`${key}: нет открытого вопроса`, true);
+            if (q.kind === 'secret') return showToast(`${q.key} — секрет, используйте :secret ${q.key}`, true);
+            let ans = rest.join(' ');
+            const n = Number(ans);
+            // For a budget question a number is the new limit, not an option index.
+            const picksOption = q.kind === 'decision' || q.kind === 'failed';
+            if (picksOption && ans && Number.isInteger(n) && n >= 1 && n <= q.options.length) ans = q.options[n - 1];
+            if (!ans) ans = q.recommendation ?? '';
+            if (!ans) return showToast(`usage: :approve ${q.key} <n|text>`, true);
+            await answer(q, ans);
+            return;
+          }
+          case 'cancel':
+          case 'retry': {
+            const key = args[0];
+            if (!key) return showToast(`usage: :${cmd} <T-key>`, true);
+            await (cmd === 'cancel' ? api.cancelTask(key) : api.retryTask(key));
+            showToast(`${key}: ${cmd === 'cancel' ? 'отменена' : 'возвращена в очередь'}`);
+            refreshSoon();
+            return;
+          }
+          case 'budget': {
+            const [key, usd] = args;
+            const v = Number((usd ?? '').replace(/^\$/, ''));
+            if (!key || !Number.isFinite(v) || v <= 0) return showToast('usage: :budget <T-key> <USD>', true);
+            const t = await api.putTaskBudget(key, v);
+            showToast(`${t.key}: бюджет $${t.budget_usd}`);
+            refreshSoon();
+            return;
+          }
+          case 'secret': {
+            const key = args[0] ?? focusedQuestion?.key;
+            const q = key ? findQuestion(key) : undefined;
+            if (!q || q.kind !== 'secret') return showToast(`${key ?? '?'}: нет открытого запроса секрета`, true);
+            setCmdMode({ kind: 'secret', qkey: q.key, name: q.secret_name ?? q.key });
+            goToAgent(q.session_id);
+            return;
+          }
+          case 'restart': {
+            if (args.length) return showToast('usage: :restart', true);
+            await restartCoordinator();
+            return;
+          }
+          case 'zoom':
+            if (page < 0) setTab('main:0');
+            setZoom(z => !z);
+            return;
+          case 'tab': {
+            const t = tabByName(args.join(''));
+            if (!t) return showToast('usage: :tab main|main2|agents|review|skills|plugins|prompts|providers|limits', true);
+            setTab(t);
+            return;
+          }
+          case 'help':
+            showToast(':task <repo> <title> · :approve <Q> <n|text> · :cancel <T> · :retry <T> · :budget <T> <USD> · :secret <Q> · :restart · :zoom · :tab <name>');
+            return;
+          default:
+            showToast(`неизвестная команда :${cmd} — :help`, true);
         }
       } catch (e) {
         showToast(`:${cmd}: ${(e as Error).message}`, true);
