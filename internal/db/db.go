@@ -53,6 +53,11 @@ create table if not exists skills (
   model_invocable integer not null default 1, roles_json text not null default '["coordinator","worker"]'
 );
 create table if not exists tokens (name text primary key, hash text not null, admin integer not null default 0, created_at integer not null);
+create table if not exists attachments (
+  id integer primary key, token text not null unique, name text not null, size integer not null,
+  mime text not null default '', task_id integer, created_at integer not null
+);
+create index if not exists attachments_task on attachments(task_id);
 `
 
 type DB struct{ *sql.DB }
@@ -103,6 +108,22 @@ type Task struct {
 	MergedSHA  *string `json:"merged_sha"`
 	CreatedAt  int64   `json:"created_at"`
 	UpdatedAt  int64   `json:"updated_at"`
+
+	// Attachments is filled only by Task/TaskByKey; Tasks leaves it nil so bulk lists stay one query.
+	Attachments      []Attachment `json:"attachments,omitempty"`
+	AttachmentsCount int          `json:"attachments_count,omitempty"`
+}
+
+// Attachment is a read-only input file the operator uploaded for a task. Token names the stored copy
+// under <DataDir>/attachments; task_id binds it to the task it was created for.
+type Attachment struct {
+	ID        int64  `json:"id"`
+	Token     string `json:"-"`
+	Name      string `json:"name"`
+	Size      int64  `json:"size"`
+	Mime      string `json:"mime,omitempty"`
+	TaskID    *int64 `json:"-"`
+	CreatedAt int64  `json:"created_at"`
 }
 
 func TaskKey(id int64) string { return fmt.Sprintf("T-%d", id) }
@@ -111,12 +132,13 @@ func ParseKey(key, prefix string) (int64, error) {
 	return strconv.ParseInt(strings.TrimPrefix(strings.ToUpper(key), prefix+"-"), 10, 64)
 }
 
-const taskCols = `id, repo, title, body, priority, state, budget_usd, spent_usd, parent_id, source, external_id, attempts, model_tier, branch, worktree, last_report, merged_sha, created_at, updated_at`
+const taskCols = `id, repo, title, body, priority, state, budget_usd, spent_usd, parent_id, source, external_id, attempts, model_tier, branch, worktree, last_report, merged_sha, created_at, updated_at,
+	(select count(*) from attachments a where a.task_id = tasks.id)`
 
 func scanTask(s interface{ Scan(...any) error }) (*Task, error) {
 	t := &Task{}
 	if err := s.Scan(&t.ID, &t.Repo, &t.Title, &t.Body, &t.Priority, &t.State, &t.BudgetUSD, &t.SpentUSD, &t.ParentID, &t.Source,
-		&t.ExternalID, &t.Attempts, &t.ModelTier, &t.Branch, &t.Worktree, &t.LastReport, &t.MergedSHA, &t.CreatedAt, &t.UpdatedAt); err != nil {
+		&t.ExternalID, &t.Attempts, &t.ModelTier, &t.Branch, &t.Worktree, &t.LastReport, &t.MergedSHA, &t.CreatedAt, &t.UpdatedAt, &t.AttachmentsCount); err != nil {
 		return nil, err
 	}
 	t.Key = TaskKey(t.ID)
@@ -128,7 +150,14 @@ func scanTask(s interface{ Scan(...any) error }) (*Task, error) {
 }
 
 func (d *DB) Task(id int64) (*Task, error) {
-	return scanTask(d.QueryRow(`select `+taskCols+` from tasks where id = ?`, id))
+	t, err := scanTask(d.QueryRow(`select `+taskCols+` from tasks where id = ?`, id))
+	if err != nil {
+		return nil, err
+	}
+	if t.Attachments, err = d.TaskAttachments(id); err != nil {
+		return nil, err
+	}
+	return t, nil
 }
 
 func (d *DB) TaskByKey(key string) (*Task, error) {
@@ -165,10 +194,44 @@ type NewTask struct {
 	ExternalID string  `json:"external_id"`
 	ParentID   *int64  `json:"-"`
 	Source     string  `json:"-"`
+
+	AttachmentIDs []int64 `json:"attachment_ids"`
+}
+
+// ---- attachments
+
+const attCols = `id, token, name, size, mime, task_id, created_at`
+
+func scanAttachment(s interface{ Scan(...any) error }) (*Attachment, error) {
+	a := &Attachment{}
+	err := s.Scan(&a.ID, &a.Token, &a.Name, &a.Size, &a.Mime, &a.TaskID, &a.CreatedAt)
+	return a, err
+}
+
+// TaskAttachments lists a task's files, oldest first.
+func (d *DB) TaskAttachments(taskID int64) ([]Attachment, error) {
+	rows, err := d.Query(`select `+attCols+` from attachments where task_id = ? order by id`, taskID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Attachment
+	for rows.Next() {
+		a, err := scanAttachment(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *a)
+	}
+	return out, rows.Err()
 }
 
 // InsertTask is idempotent on (source, external_id): a retried API call gets the existing task and created=false.
-func (d *DB) InsertTask(n NewTask) (*Task, bool, error) {
+func (d *DB) InsertTask(n NewTask) (*Task, bool, error) { return d.InsertTaskWith(n, nil) }
+
+// InsertTaskWith binds attachment ids to a freshly created task. The idempotent path on
+// (source, external_id) returns the existing task (created=false) and never rebinds attachments.
+func (d *DB) InsertTaskWith(n NewTask, attachmentIDs []int64) (*Task, bool, error) {
 	if n.Priority == 0 {
 		n.Priority = 2
 	}
@@ -182,13 +245,30 @@ func (d *DB) InsertTask(n NewTask) (*Task, bool, error) {
 			return t, false, nil
 		}
 	}
+	tx, err := d.Begin()
+	if err != nil {
+		return nil, false, err
+	}
+	defer tx.Rollback()
 	ts := Now()
-	r, err := d.Exec(`insert into tasks (repo, title, body, priority, budget_usd, parent_id, source, external_id, created_at, updated_at)
+	r, err := tx.Exec(`insert into tasks (repo, title, body, priority, budget_usd, parent_id, source, external_id, created_at, updated_at)
 		values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, n.Repo, n.Title, n.Body, n.Priority, n.BudgetUSD, n.ParentID, n.Source, ext, ts, ts)
 	if err != nil {
 		return nil, false, err
 	}
 	id, _ := r.LastInsertId()
+	for _, aid := range attachmentIDs {
+		res, err := tx.Exec(`update attachments set task_id = ? where id = ? and task_id is null`, id, aid)
+		if err != nil {
+			return nil, false, err
+		}
+		if k, _ := res.RowsAffected(); k != 1 {
+			return nil, false, fmt.Errorf("attachment %d not found or already bound", aid)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, false, err
+	}
 	t, err := d.Task(id)
 	return t, true, err
 }
