@@ -21,6 +21,7 @@ import (
 	"unicode/utf8"
 
 	"code418/internal/agent"
+	"code418/internal/attachments"
 	"code418/internal/config"
 	"code418/internal/db"
 	"code418/internal/envx"
@@ -259,15 +260,33 @@ func (c *Core) spawn(t *db.Task, role, modelRef, brief string, resume *db.Sessio
 		c.event(&t.ID, "", "error", n)
 	}
 	cfg := c.Config()
+	var attachDir string
 	if role == "worker" {
 		if _, ok := c.repoToken(t.Repo); ok {
 			brief += "\n\nRepository credentials: for git fetch/pull that needs authentication, this repo's PAT is available to bash as {{secret:git_token}} (never print it)."
 		}
+		files, err := attachments.Materialize(c.DB, t.ID, t.Key)
+		if err != nil {
+			return nil, err
+		}
+		if len(files) > 0 {
+			attachDir = filepath.Dir(files[0].Path)
+			// Appended here, not in DefaultBrief: a coordinator-written brief must carry the files too.
+			brief += "\nAttached files from the operator (read-only; read_file accepts these absolute paths):"
+			for _, f := range files {
+				brief += fmt.Sprintf("\n- %s (%d bytes)", f.Path, f.Size)
+			}
+			brief += "\n"
+		}
+	}
+	readRoots := []string{skills.Root()}
+	if attachDir != "" {
+		readRoots = append(readRoots, attachDir)
 	}
 	init := agent.Init{
 		SessionID: sid, TaskID: t.ID, Role: role, ModelRef: modelRef, Model: model, Spec: spec, System: system, Brief: brief,
 		Resume: resume != nil, ResumeResult: resumeResult, Workdir: deref(t.Worktree), BaseBranch: repo.BaseBranch(),
-		ReadRoots: []string{skills.Root()}, Tools: tools, Plugins: plugs, MaxSteps: cfg.MaxSteps,
+		ReadRoots: readRoots, Tools: tools, Plugins: plugs, MaxSteps: cfg.MaxSteps,
 		Params: cfg.ModelParams[modelRef], Window: cfg.ContextWindows[modelRef], BudgetUSD: t.BudgetUSD - t.SpentUSD, Price: cfg.Prices[modelRef], JSONL: jsonl,
 	}
 	cmd := exec.Command(c.Exe, "agent")

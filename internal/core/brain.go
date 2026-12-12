@@ -377,8 +377,15 @@ func (c *Core) coordTool(ctx context.Context, sid, name string, raw json.RawMess
 		if err != nil {
 			return "", err
 		}
-		return fmt.Sprintf("%s [%s] repo=%s attempts=%d tier=%d budget=$%.2f spent=$%.2f\nTitle: %s\n\n%s\n\nLast report:\n%s",
-			t.Key, t.State, t.Repo, t.Attempts, t.ModelTier, t.BudgetUSD, t.SpentUSD, t.Title, t.Body, deref(t.LastReport)), nil
+		out := fmt.Sprintf("%s [%s] repo=%s attempts=%d tier=%d budget=$%.2f spent=$%.2f\nTitle: %s\n\n%s\n\nLast report:\n%s",
+			t.Key, t.State, t.Repo, t.Attempts, t.ModelTier, t.BudgetUSD, t.SpentUSD, t.Title, t.Body, deref(t.LastReport))
+		if len(t.Attachments) > 0 {
+			out += "\n\nAttached files:"
+			for _, a := range t.Attachments {
+				out += fmt.Sprintf("\n- %s (%d bytes)", a.Name, a.Size)
+			}
+		}
+		return out, nil
 	case "request_worker":
 		return "started", c.RequestWorker(s("task_key"), s("model"), s("brief"))
 	case "get_diff":

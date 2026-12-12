@@ -50,7 +50,7 @@ var builtins = map[string]Tool{
 			return a.bash(ctx, in.Str("command"), in.Int("timeout_s"))
 		}},
 
-	"read_file": {Def: def("read_file", "Read a text file (relative to the worktree, or an absolute path inside a skill directory). Optional 1-based line offset and limit.",
+	"read_file": {Def: def("read_file", "Read a text file (relative to the worktree, or an absolute path inside a skill directory or an attachment directory). Optional 1-based line offset and limit.",
 		obj(map[string]any{"path": str, "offset": integer, "limit": integer}, "path")),
 		Exec: func(a *Agent, _ context.Context, in Args, _ json.RawMessage) (string, error) {
 			p, err := a.resolve(in.Str("path"), false)
