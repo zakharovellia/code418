@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"sync"
 	"time"
 
+	"code418/internal/attachments"
 	"code418/internal/config"
 	"code418/internal/db"
 	"code418/internal/llm"
@@ -156,10 +158,22 @@ func (c *Core) Handler(webDir string) http.Handler {
 		writeJSON(w, 200, ev)
 	})
 
+	api("POST /api/attachments", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
+		a, err := c.uploadAttachment(w, r)
+		if err != nil {
+			fail(w, 400, err)
+			return
+		}
+		writeJSON(w, 201, a)
+	})
 	api("POST /api/tasks", false, func(w http.ResponseWriter, r *http.Request, who *caller) {
 		var n db.NewTask
 		if err := decode(r, &n); err != nil {
 			fail(w, 400, err)
+			return
+		}
+		if len(n.AttachmentIDs) > 0 && !who.admin {
+			fail(w, 400, errors.New("attachment_ids are available only to the admin token"))
 			return
 		}
 		cfg := c.Config()
@@ -186,9 +200,9 @@ func (c *Core) Handler(webDir string) http.Handler {
 		if !who.admin && cfg.Budget.DayUSD > 0 && (n.BudgetUSD <= 0 || n.BudgetUSD > cfg.Budget.DayUSD) {
 			n.BudgetUSD = cfg.Budget.DayUSD
 		}
-		t, created, err := c.DB.InsertTask(n)
+		t, created, err := c.DB.InsertTaskWith(n, n.AttachmentIDs)
 		if err != nil {
-			fail(w, 500, err)
+			fail(w, 400, err)
 			return
 		}
 		code := 200
@@ -212,7 +226,7 @@ func (c *Core) Handler(webDir string) http.Handler {
 		}
 		writeJSON(w, 200, t)
 	})
-	api("POST /api/tasks/{key}/abort", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { ok(w, c.Abort(r.PathValue("key"))) })
+	api("POST /api/tasks/{key}/cancel", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { ok(w, c.Abort(r.PathValue("key"))) })
 	api("POST /api/tasks/{key}/retry", true, func(w http.ResponseWriter, r *http.Request, _ *caller) { ok(w, c.Retry(r.PathValue("key"))) })
 	api("POST /api/tasks/{key}/budget", true, func(w http.ResponseWriter, r *http.Request, _ *caller) {
 		var b struct {
@@ -630,6 +644,63 @@ func (c *Core) Handler(webDir string) http.Handler {
 		http.ServeFile(w, r, p)
 	})
 	return mux
+}
+
+// uploadAttachment parses a multipart upload: exactly one file in the field "file", at most 20 MiB.
+// The stored name is the base name without control characters, capped at 200 runes.
+func (c *Core) uploadAttachment(w http.ResponseWriter, r *http.Request) (*db.Attachment, error) {
+	r.Body = http.MaxBytesReader(w, r.Body, 20<<20)
+	if err := r.ParseMultipartForm(1 << 20); err != nil {
+		var mbe *http.MaxBytesError
+		if errors.As(err, &mbe) || strings.Contains(err.Error(), "request body too large") {
+			return nil, errors.New("file larger than 20 MiB")
+		}
+		return nil, err
+	}
+	if r.MultipartForm == nil || len(r.MultipartForm.File["file"]) != 1 {
+		return nil, errors.New("exactly one file in the multipart field \"file\" is required")
+	}
+	fh := r.MultipartForm.File["file"][0]
+	name := sanitizeName(fh.Filename)
+	if name == "" {
+		return nil, errors.New("file name is required")
+	}
+	f, err := fh.Open()
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, errors.New("empty file")
+	}
+	mime := fh.Header.Get("Content-Type")
+	if mime == "" {
+		mime = "application/octet-stream"
+	}
+	return attachments.Save(c.DB, name, mime, data)
+}
+
+// sanitizeName reduces an uploaded file name to a safe base name; "" when nothing is left.
+func sanitizeName(s string) string {
+	s = filepath.Base(strings.ReplaceAll(s, "\\", "/"))
+	if s == "." || s == ".." {
+		return ""
+	}
+	var b strings.Builder
+	for _, r := range s {
+		if r >= 0x20 && r != 0x7f {
+			b.WriteRune(r)
+		}
+	}
+	out := []rune(b.String())
+	if len(out) > 200 {
+		out = out[:200]
+	}
+	return string(out)
 }
 
 func (c *Core) stream(w http.ResponseWriter, r *http.Request, _ *caller) {
