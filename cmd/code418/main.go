@@ -23,6 +23,7 @@ import (
 	"unicode/utf8"
 
 	"code418/internal/agent"
+	"code418/internal/attachments"
 	"code418/internal/config"
 	"code418/internal/core"
 	"code418/internal/db"
@@ -37,7 +38,7 @@ const usage = `code418 — agent coordinator
 
   serve [--web DIR] [--addr HOST:PORT]      run the core, HTTP API and web UI (CODE418_ADDR also sets the address)
   coordinator restart                       restart the coordinator with a clean session (workers keep running)
-  task add <repo> <title> [--body B] [--priority N] [--budget USD]
+  task add <repo> <title> [--body B] [--priority N] [--budget USD] [--attach FILE]...
   task list | budget <T-key> <USD>
   repo add <name> <path> [--base main] [--remote URL] [--token] | list | rm <name>
                                             missing path is cloned from --remote or git-initialized
@@ -212,9 +213,23 @@ func taskCmd(cfg *config.Config, d *db.DB, args []string) {
 		body := fs.String("body", "", "")
 		prio := fs.Int("priority", 2, "")
 		budget := fs.Float64("budget", 0, "")
+		var attach []string
+		fs.Func("attach", "", func(v string) error { attach = append(attach, v); return nil })
 		pos := flags(args[1:], fs)
 		need(pos, 2, "task add <repo> <title...>")
-		b, err := api(cfg, "POST", "/api/tasks", map[string]any{"repo": pos[0], "title": strings.Join(pos[1:], " "), "body": *body, "priority": *prio, "budget_usd": *budget})
+		var ids []int64
+		for _, p := range attach {
+			data, err := os.ReadFile(p)
+			check(err)
+			a, err := attachments.Save(d, filepath.Base(p), "", data)
+			check(err)
+			ids = append(ids, a.ID)
+		}
+		payload := map[string]any{"repo": pos[0], "title": strings.Join(pos[1:], " "), "body": *body, "priority": *prio, "budget_usd": *budget}
+		if len(ids) > 0 {
+			payload["attachment_ids"] = ids
+		}
+		b, err := api(cfg, "POST", "/api/tasks", payload)
 		check(err)
 		var t db.Task
 		_ = json.Unmarshal(b, &t)
