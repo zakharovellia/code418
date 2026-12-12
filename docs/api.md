@@ -31,6 +31,14 @@ interface Task {
   last_report: string | null;         // последний отчёт воркера или замечания координатора
   merged_sha: string | null;
   created_at: number; updated_at: number;   // unix ms
+  attachments?: Attachment[];         // список вложений; в списке задач вместо него приходит только attachments_count
+  attachments_count?: number;
+}
+
+interface Attachment {              // файл, приложенный оператором к задаче (read-only вход для воркера)
+  id: number; name: string; size: number;
+  mime?: string;                    // из заголовка part, по умолчанию application/octet-stream
+  created_at: number;
 }
 
 type Role = 'coordinator' | 'worker';
@@ -126,9 +134,10 @@ type Limits = { max_steps: number; max_attempts: number; budget_day_usd: number;
 | `GET /api/state` | | `State` |
 | `GET /api/stream?token=` | | SSE: `event: log` с `LogLine`, `event: state` с `{}` (сигнал перечитать `/api/state`) |
 | `GET /api/log?session=<id>&limit=200&after=<id>` | | `LogLine[]`, старые первыми. Без `session` — общий лог. `after` возвращает строки новее указанного id (догон после потери событий SSE) |
-| `POST /api/tasks` | `{repo, title, body?, priority?, budget_usd?, external_id?}` | `Task`. Повтор с тем же `external_id` от того же источника возвращает существующую задачу, код 200 вместо 201. `budget_usd` внешнего токена ограничен `budget.day_usd` |
-| `GET /api/tasks/:key` | | `Task` |
-| `POST /api/tasks/:key/abort` | | `{}` |
+| `POST /api/attachments` | multipart/form-data, ровно один файл в поле `file`, до 20 МиБ | `Attachment`, код 201. Только админский токен. Имя файла сводится к базовому (без управляющих символов, до 200 символов); пустое тело и пустое имя — ошибка. Файл хранится вне репозиториев и попадает воркеру как read-only путь |
+| `POST /api/tasks` | `{repo, title, body?, priority?, budget_usd?, external_id?, attachment_ids?}` | `Task`. Повтор с тем же `external_id` от того же источника возвращает существующую задачу, код 200 вместо 201 (уже привязанные вложения не перевешиваются). `budget_usd` внешнего токена ограничен `budget.day_usd`. `attachment_ids` принимает только админский токен, иначе 400; несуществующий или уже занятый id — 400 |
+| `GET /api/tasks/:key` | | `Task` с полями `attachments` и `attachments_count` |
+| `POST /api/tasks/:key/cancel` | | `{}` |
 | `POST /api/tasks/:key/retry` | | `{}` — вернуть `failed`/`aborted` в очередь |
 | `POST /api/tasks/:key/budget` | `{budget_usd}` | `Task` — изменить бюджет задачи; задача с исчерпанным бюджетом снова может запуститься |
 | `POST /api/questions/:key/answer` | `{answer: string}` | `{}`. Для `decision` — текст варианта или свой текст. Для `secret` — значение секрета (шифруется, в логи не попадает). Для `budget` — новая сумма в $ или `"stop"` |

@@ -25,9 +25,10 @@ An agent coordinator for a queue of coding tasks. It gives each task to a subage
 - **Budgets.** Every task has a spend cap; `:budget <T-key> <USD>`, the REVIEW tab, `POST /api/tasks/:key/budget`, and `code418 task budget` change it after creation. The daily cap and the default task budget live in the LIMITS tab.
 - **Providers.** Anthropic and any OpenAI-compatible endpoint: OpenAI, OpenRouter, DeepSeek, Gemini, Mistral, xAI, Groq, and local vLLM, Ollama, or LM Studio.
 - **MCP plugins.** Any MCP server becomes tools for the roles you choose, named `<plugin>__<tool>`. Secrets in env and headers are substituted at start and masked in output.
+- **Attachments.** Attach files (specs, logs, screenshots, CSVs) to a task from the web UI — the 📎 button or drag&drop onto the command line — via `POST /api/attachments`, or with `code418 task add --attach <file>`. Files are stored outside the repositories and reach the worker as read-only paths in its sandbox.
 - **Skills.** Install SKILL.md bundles from git or a directory. The system prompt carries a one-line catalog, and the model loads the full skill when the task matches.
 - **Prompts.** Editable per role from the CLI or the UI, with `{{skills}}`, `{{task}}`, `{{state}}`, and `{{events}}` placeholders.
-- **Web UI.** A 2x2 wall of live agent panes, gates on the first tab, a review tab, and a command line with `:task`, `:approve`, `:abort`, `:retry`, `:secret`, and `:zoom`.
+- **Web UI.** A 2x2 wall of live agent panes, gates on the first tab, a review tab, and a command line with `:task`, `:approve`, `:cancel`, `:retry`, `:secret`, and `:zoom`.
 - **Coordinator restart.** `:restart` in the command line or the ↻ button on the coordinator pane closes the current coordinator session and opens a clean one. Running workers and the queue are untouched.
 - **Automation.** A bearer-token HTTP API for external systems. A repeated `external_id` returns the existing task instead of a duplicate.
 
