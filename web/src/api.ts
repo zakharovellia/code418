@@ -2,6 +2,13 @@
 
 export type TaskState = 'queued' | 'running' | 'review' | 'gate' | 'merged' | 'failed' | 'aborted' | 'split';
 
+/** Read-only file the operator attached to a task. */
+export interface Attachment {
+  id: number;
+  name: string;
+  size: number;
+}
+
 export interface Task {
   id: number;
   key: string;
@@ -22,6 +29,8 @@ export interface Task {
   merged_sha: string | null;
   created_at: number;
   updated_at: number;
+  attachments?: Attachment[];
+  attachments_count?: number;
 }
 
 export type Role = 'coordinator' | 'worker';
@@ -183,6 +192,7 @@ export interface NewTask {
   priority?: number;
   budget_usd?: number;
   external_id?: string;
+  attachment_ids?: number[];
 }
 
 // ---------- token ----------
@@ -276,6 +286,38 @@ async function req<T>(method: Method, path: string, body?: unknown): Promise<T> 
   return data as T;
 }
 
+/** Uploads one file to POST /api/attachments (multipart). Follows the req error handling. */
+export async function uploadAttachment(file: File): Promise<Attachment> {
+  if (isMock) {
+    const { mockRequest } = await import('./mock');
+    return mockRequest('POST', '/api/attachments', file) as Promise<Attachment>;
+  }
+  const headers: Record<string, string> = {};
+  const token = getToken();
+  if (token) headers.Authorization = `Bearer ${token}`;
+  const body = new FormData();
+  body.append('file', file);
+  const res = await fetch('/api/attachments', { method: 'POST', headers, body });
+  if (res.status === 401) {
+    onUnauthorized();
+    throw new ApiError(401, 'unauthorized');
+  }
+  const text = await res.text();
+  let data: unknown = null;
+  if (text) {
+    try {
+      data = JSON.parse(text);
+    } catch {
+      data = null;
+    }
+  }
+  if (!res.ok) {
+    const errField = data && typeof data === 'object' ? (data as { error?: unknown }).error : undefined;
+    throw new ApiError(res.status, errField ? String(errField) : `HTTP ${res.status}`);
+  }
+  return data as Attachment;
+}
+
 const e = encodeURIComponent;
 type Empty = Record<string, never>;
 
@@ -289,7 +331,7 @@ export const api = {
 
   createTask: (t: NewTask) => req<Task>('POST', '/api/tasks', t),
   task: (key: string) => req<Task>('GET', `/api/tasks/${e(key)}`),
-  abortTask: (key: string) => req<Empty>('POST', `/api/tasks/${e(key)}/abort`),
+  cancelTask: (key: string) => req<Empty>('POST', `/api/tasks/${e(key)}/cancel`),
   retryTask: (key: string) => req<Empty>('POST', `/api/tasks/${e(key)}/retry`),
   putTaskBudget: (key: string, budget_usd: number) => req<Task>('POST', `/api/tasks/${e(key)}/budget`, { budget_usd }),
 

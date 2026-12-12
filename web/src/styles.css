@@ -1045,6 +1045,48 @@ pre.preview {
   white-space: nowrap;
   font-size: 11.5px;
 }
+.clip {
+  flex: none;
+}
+.attachchips {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  min-width: 0;
+  overflow: hidden;
+}
+.attchip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 1px 6px;
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  max-width: 240px;
+}
+.attchip .nm {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.attchip.err {
+  color: var(--red);
+  border-color: var(--red);
+}
+.attchip .x {
+  color: var(--dim);
+  cursor: pointer;
+  padding: 0 2px;
+}
+.attchip .x:hover {
+  color: var(--text);
+}
+.cmdline.drag {
+  outline: 1px dashed var(--amber);
+  outline-offset: -1px;
+}
 .panebtns {
   display: flex;
   gap: 6px;

@@ -7,6 +7,7 @@ import {
   openStream,
   setToken,
   setUnauthorizedHandler,
+  uploadAttachment,
   type Question,
   type State,
 } from './api';
@@ -22,7 +23,7 @@ import PromptsTab from './components/PromptsTab';
 import ProvidersTab from './components/ProvidersTab';
 import PluginsTab from './components/PluginsTab';
 import LimitsTab from './components/LimitsTab';
-import CommandLine, { type CmdMode } from './components/CommandLine';
+import CommandLine, { type CmdMode, type PendingAttachment } from './components/CommandLine';
 import TokenScreen from './components/TokenScreen';
 
 export type Tab = string; // 'main:0', 'main:1', …, 'agents', 'review', 'skills', 'plugins', 'prompts', 'providers', 'limits'
@@ -44,8 +45,24 @@ export default function App() {
   const [toast, setToastState] = useState<Toast>(null);
   const [cmdMode, setCmdMode] = useState<CmdMode>({ kind: 'steer' });
   const [newTaskOpen, setNewTaskOpen] = useState(false);
+  const [pending, setPending] = useState<PendingAttachment[]>([]);
   const cmdRef = useRef<HTMLInputElement>(null);
   const toastTimer = useRef<number | undefined>(undefined);
+  const attSeq = useRef(0); // client-side ids stay negative, so they never collide with server ids
+
+  const onAttach = useCallback((files: File[]) => {
+    for (const f of files) {
+      const cid = --attSeq.current;
+      setPending(ps => [...ps, { id: cid, name: f.name, size: f.size, status: 'uploading' }]);
+      uploadAttachment(f)
+        .then(a => setPending(ps => ps.map(x => (x.id === cid ? { ...x, id: a.id, name: a.name, size: a.size, status: 'ready' } : x))))
+        .catch(e => setPending(ps => ps.map(x => (x.id === cid ? { ...x, status: 'error', error: (e as Error).message } : x))));
+    }
+  }, []);
+
+  const removeAttachment = useCallback((id: number) => {
+    setPending(ps => ps.filter(x => x.id !== id));
+  }, []);
 
   const showToast = useCallback((text: string, error = false) => {
     setToastState({ text, error });
@@ -180,20 +197,29 @@ export default function App() {
       if (!focusedAgent) return showToast('нет панели для steer — выберите агента', true);
       try {
         await api.steer(focusedAgent.session_id, text);
-        showToast(`steer → pane ${focusedIndex} (${focusedAgent.session_id})`);
+        showToast(`steer → pane ${focusedIndex} (${focusedAgent.session_id})${pending.length ? ' · вложения прикрепляются только к :task' : ''}`);
       } catch (e) {
         showToast(`steer: ${(e as Error).message}`, true);
       }
       return;
     }
     const [cmd, ...args] = text.slice(1).split(/\s+/);
-    try {
-      switch (cmd) {
+    const runColon = async () => {
+      try {
+        switch (cmd) {
         case 'task': {
           const [repo, ...title] = args;
           if (!repo || !title.length) return showToast('usage: :task <repo> <title…>', true);
-          const t = await api.createTask({ repo, title: title.join(' ') });
-          showToast(`${t.key} поставлена в очередь · ${t.repo}`);
+          const uploading = pending.filter(a => a.status === 'uploading');
+          if (uploading.length) return showToast(`дождитесь загрузки вложений: ${uploading.map(a => a.name).join(', ')}`, true);
+          const ready = pending.filter(a => a.status === 'ready');
+          const t = await api.createTask(ready.length ? { repo, title: title.join(' '), attachment_ids: ready.map(a => a.id) } : { repo, title: title.join(' ') });
+          if (ready.length) {
+            setPending(ps => ps.filter(a => a.status !== 'ready'));
+            showToast(`${t.key} поставлена в очередь · прикреплено файлов: ${ready.length}`);
+          } else {
+            showToast(`${t.key} поставлена в очередь · ${t.repo}`);
+          }
           refreshSoon();
           return;
         }
@@ -213,12 +239,12 @@ export default function App() {
           await answer(q, ans);
           return;
         }
-        case 'abort':
+        case 'cancel':
         case 'retry': {
           const key = args[0];
           if (!key) return showToast(`usage: :${cmd} <T-key>`, true);
-          await (cmd === 'abort' ? api.abortTask(key) : api.retryTask(key));
-          showToast(`${key}: ${cmd === 'abort' ? 'прервана' : 'возвращена в очередь'}`);
+          await (cmd === 'cancel' ? api.cancelTask(key) : api.retryTask(key));
+          showToast(`${key}: ${cmd === 'cancel' ? 'отменена' : 'возвращена в очередь'}`);
           refreshSoon();
           return;
         }
@@ -255,14 +281,17 @@ export default function App() {
           return;
         }
         case 'help':
-          showToast(':task <repo> <title> · :approve <Q> <n|text> · :abort <T> · :retry <T> · :budget <T> <USD> · :secret <Q> · :restart · :zoom · :tab <name>');
+          showToast(':task <repo> <title> · :approve <Q> <n|text> · :cancel <T> · :retry <T> · :budget <T> <USD> · :secret <Q> · :restart · :zoom · :tab <name>');
           return;
         default:
           showToast(`неизвестная команда :${cmd} — :help`, true);
+        }
+      } catch (e) {
+        showToast(`:${cmd}: ${(e as Error).message}`, true);
       }
-    } catch (e) {
-      showToast(`:${cmd}: ${(e as Error).message}`, true);
-    }
+    };
+    await runColon();
+    if (cmd !== 'task' && cmd !== 'help' && pending.length) showToast('вложения прикрепляются только к :task', true);
   };
 
   // global keys: Z zoom, Esc, 1..9 option select / pane focus, Enter send, ':' command line.
@@ -435,6 +464,9 @@ export default function App() {
           id: a.session_id,
           label: `[${(page < 0 ? 0 : page * PER_PAGE) + i + 1}] ${a.waiting_human ? 'GATE' : ROLE_SHORT[a.role]}`,
         }))}
+        pending={pending}
+        onAttach={onAttach}
+        onRemoveAttachment={removeAttachment}
         focused={focused}
         onPane={setFocused}
         onSubmit={runCommand}

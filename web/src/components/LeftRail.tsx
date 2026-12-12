@@ -123,6 +123,7 @@ function order(t: Task) {
 function TaskCard({ t, repos, onClick }: { t: Task; repos: string[]; onClick: () => void }) {
   const c = TASK_STATE_COLOR[t.state];
   const ext = t.source !== 'cli' && t.source !== 'ui';
+  const atts = t.attachments_count ?? 0;
   const strong = t.state === 'gate' || t.state === 'failed';
   return (
     <div
@@ -135,6 +136,7 @@ function TaskCard({ t, repos, onClick }: { t: Task; repos: string[]; onClick: ()
         <span className="sq" style={{ borderColor: repoColor(repos, t.repo) }} />
         {t.key} · {t.repo}
         {ext && <> · API</>}
+        {!!atts && <span title="приложенные файлы"> · 📎 {atts}</span>}
         <span className="tstate" style={{ color: c }}>
           {t.state !== 'queued' && `P${t.priority} `}
           {TASK_STATE_LABEL[t.state]}

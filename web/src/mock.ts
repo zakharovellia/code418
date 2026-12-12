@@ -1,6 +1,7 @@
 // Fake backend for `?mock` — lets the UI be checked without the Go server.
 import type {
   Agent,
+  Attachment,
   Limits,
   LogLine,
   ModelParams,
@@ -54,6 +55,9 @@ const tasks: Task[] = [
   task({ id: 139, key: 'T-139', repo: 'herdr-mux', title: 'split --inherit-cwd', state: 'merged', spent_usd: 0.94, merged_sha: '9c1e0a4f', last_report: 'PR #209 · split --inherit-cwd', updated_at: now - 60 * min }),
   task({ id: 138, key: 'T-138', repo: 'pi-code-fleet', title: 'Таймаут heartbeat в RPC', state: 'failed', spent_usd: 2.41, attempts: 3, updated_at: now - 9 * min }),
 ];
+
+let attachments: Attachment[] = [];
+let attachId = 0;
 
 function agent(p: Partial<Agent> & Pick<Agent, 'session_id' | 'role' | 'model'>): Agent {
   return {
@@ -274,11 +278,20 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
     const lim = Number(params.get('limit') ?? 200);
     return logs.filter(l => !s || l.session_id === s).slice(-lim);
   }
+  if (seg[0] === 'attachments' && method === 'POST' && seg.length === 1) {
+    const f = body as File;
+    if (!(f instanceof File) || !f.name) throw new ApiError(400, 'file is required');
+    const a: Attachment = { id: ++attachId, name: f.name, size: f.size };
+    attachments.push(a);
+    return a;
+  }
   if (seg[0] === 'tasks') {
     if (method === 'POST' && seg.length === 1) {
       if (!b.repo || !b.title) throw new ApiError(400, 'repo and title are required');
+      const ids = (b.attachment_ids as number[] | undefined) ?? [];
+      const atts = ids.map(id => attachments.find(a => a.id === id)).filter((a): a is Attachment => !!a);
       const id = Math.max(...tasks.map(t => t.id)) + 1;
-      const t = task({ id, key: `T-${id}`, repo: String(b.repo), title: String(b.title), body: String(b.body ?? ''), state: 'queued', priority: Number(b.priority ?? 3), budget_usd: Number(b.budget_usd ?? 2), source: 'ui', created_at: Date.now(), updated_at: Date.now() });
+      const t = task({ id, key: `T-${id}`, repo: String(b.repo), title: String(b.title), body: String(b.body ?? ''), state: 'queued', priority: Number(b.priority ?? 3), budget_usd: Number(b.budget_usd ?? 2), source: 'ui', created_at: Date.now(), updated_at: Date.now(), attachments: atts.length ? atts : undefined, attachments_count: atts.length || undefined });
       tasks.push(t);
       pushLog('s-c0a1d2e3', null, 'trigger', `[trigger] task_created ${t.key} ("${t.title}")`);
       emitState();
@@ -287,7 +300,7 @@ export async function mockRequest(method: string, fullPath: string, body: unknow
     const t = tasks.find(x => x.key === seg[1]);
     if (!t) throw new ApiError(404, `task ${seg[1]} not found`);
     if (method === 'GET') return t;
-    if (seg[2] === 'abort') {
+    if (seg[2] === 'cancel') {
       t.state = 'aborted';
       agents = agents.filter(a => a.task_key !== t.key);
       questions = questions.filter(q => q.task_key !== t.key);
