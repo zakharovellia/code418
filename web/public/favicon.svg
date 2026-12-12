@@ -1,10 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="code418">
-  <rect width="64" height="64" rx="14" fill="#0c0e14"/>
-  <g fill="#e5e9f0">
-    <ellipse cx="30" cy="38" rx="17" ry="13"/>
-    <path d="M14 33 L3 24 L5 42 L15 43 Z"/>
-    <rect x="22" y="22" width="16" height="5" rx="2.5"/>
-    <circle cx="30" cy="18" r="4" fill="#f59e0b"/>
+  <rect width="64" height="64" rx="14" fill="#f59e0b"/>
+  <g fill="#090b0f">
+    <path d="M17.5 17 H22.5 V47 H17.5 Z"/>
+    <path d="M7 33 H24 V38 H7 Z"/>
+    <path d="M7 33.5 L15 17 H20.5 L12.5 33.5 Z"/>
+    <path d="M29.5 17 H34.8 V47 H29.5 Z"/>
+    <path d="M26 22.5 L30.2 17 H34.8 V22.5 Z"/>
+    <path d="M42.5 17 L54 17 L57 20 L57 29.5 L54.5 32 L57 34.5 L57 44 L54 47 L42.5 47 L39.5 44 L39.5 34.5 L42 32 L39.5 29.5 L39.5 20 Z"/>
   </g>
-  <path d="M47 30 a8 8 0 0 1 0 16" fill="none" stroke="#e5e9f0" stroke-width="6" stroke-linecap="round"/>
+  <rect x="44.3" y="21.5" width="7.8" height="7.8" rx="1.2" fill="#f59e0b"/>
+  <rect x="44.3" y="34.5" width="7.8" height="8" rx="1.2" fill="#f59e0b"/>
 </svg>

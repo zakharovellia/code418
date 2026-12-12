@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react';
 import type { State } from '../api';
 import { usd } from '../ui';
+import Logo from './Logo';
 
 export default function TopBar({ state, repoFilter, connected }: { state: State | null; repoFilter: string | null; connected: boolean }) {
   const q = state?.queue ?? { queued: 0, leased: 0, gate: 0 };
@@ -9,14 +10,7 @@ export default function TopBar({ state, repoFilter, connected }: { state: State 
   const worktrees = (state?.agents ?? []).filter(a => a.role !== 'coordinator' && a.task_key && a.state === 'running').length;
   return (
     <div className="topbar">
-      <div className="logo">
-        <svg width="20" height="14" viewBox="0 0 20 14" aria-hidden>
-          <path d="M2 5h12v3a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5z" fill="#e5e9f0" />
-          <path d="M14 6h2a2 2 0 0 1 0 4h-2" stroke="#e5e9f0" strokeWidth="1.5" fill="none" />
-          <rect x="7" y="2" width="2" height="3" fill="#e5e9f0" />
-        </svg>
-        CODE<span className="amber">//418</span>
-      </div>
+      <Logo />
       <Metric label="CONTAINER">
         <b>{window.location.host || 'local'}</b>
         <span className={`conn ${connected ? 'ok' : ''}`} title={connected ? 'SSE подключён' : 'SSE переподключается'} />

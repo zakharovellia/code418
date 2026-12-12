@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import Logo from './Logo';
 
 export default function TokenScreen({ failed, onToken }: { failed: boolean; onToken: (t: string) => void }) {
   const [v, setV] = useState('');
@@ -11,9 +12,7 @@ export default function TokenScreen({ failed, onToken }: { failed: boolean; onTo
           if (v.trim()) onToken(v.trim());
         }}
       >
-        <div className="logo big">
-          CODE<span className="amber">//418</span>
-        </div>
+        <Logo big />
         <p className="dimtext">
           {failed ? 'Токен не принят (401). ' : 'Нет токена. '}
           Откройте ссылку <code>http://127.0.0.1:4180/#token=…</code>, которую печатает <code>code418 serve</code>, или вставьте
