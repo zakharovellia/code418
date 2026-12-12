@@ -11,7 +11,8 @@ import (
 // Mock is a scripted provider for tests and dry runs. Behaviour depends on the "ROLE:" line in the system prompt.
 // Brief markers: "[ask]" makes the worker ask the human first; "[secret]" makes it request and use a secret;
 // "[search]" calls a plugin tool named *__search; "[fail]" makes the worker finish without committing anything, so verification fails; "[slow]" runs a long command;
-// "[git]" makes it request the repository credential; "[flaky]" interleaves empty responses with reading the worktree; "[stall]" returns empty responses forever.
+// "[git]" makes it request the repository credential; "[flaky]" interleaves empty responses with reading the worktree; "[stall]" returns empty responses forever;
+// "[attach]" makes the worker read the first attached file from the brief and commit an ATTACHED.md that says it did.
 type Mock struct{}
 
 var roleRE = regexp.MustCompile(`ROLE: (\w+)`)
@@ -44,6 +45,11 @@ func (Mock) Chat(_ context.Context, r Request) (*Response, error) {
 	}
 	if role == "coordinator" {
 		return mockCoordinator(r, call)
+	}
+	if strings.Contains(brief, "[attach]") && !done["read_file"] && !done["write_file"] {
+		if p := attachedPath(brief); p != "" {
+			return call("read_file", map[string]any{"path": p})
+		}
 	}
 	switch {
 	case strings.Contains(brief, "[ask]") && !done["ask_human"]:
@@ -84,7 +90,11 @@ func (Mock) Chat(_ context.Context, r Request) (*Response, error) {
 	case strings.Contains(brief, "[fail]"):
 		return call("finish", map[string]any{"summary": "gave up", "evidence": "none"})
 	case !done["write_file"]:
-		return call("write_file", map[string]any{"path": "MOCK.md", "content": "mock change\n"})
+		path, content := "MOCK.md", "mock change\n"
+		if strings.Contains(brief, "[attach]") {
+			path, content = "ATTACHED.md", "mock read the attached file\n"
+		}
+		return call("write_file", map[string]any{"path": path, "content": content})
 	case !done["git_commit"]:
 		return call("git_commit", map[string]any{"message": "feat: mock change"})
 	}
@@ -93,6 +103,16 @@ func (Mock) Chat(_ context.Context, r Request) (*Response, error) {
 
 var stateLine = regexp.MustCompile(`(?m)^- (T-\d+) \[(\w+)\] P\d+ repo=\S+ attempts=\d+ tier=\d+: (.*)$`)
 var freeRE = regexp.MustCompile(`Slots: (\d+) free`)
+
+// attachedPath returns the first materialized attachment path from the brief's "Attached files" section.
+var attachedRE = regexp.MustCompile(`(?m)^- (\S+) \(\d+ bytes\)$`)
+
+func attachedPath(brief string) string {
+	if m := attachedRE.FindStringSubmatch(brief); m != nil {
+		return m[1]
+	}
+	return ""
+}
 
 // mockCoordinator reviews tasks in review (get_diff → approve) and starts workers on queued tasks, one call per step.
 func mockCoordinator(r Request, call func(string, any) (*Response, error)) (*Response, error) {

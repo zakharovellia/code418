@@ -75,7 +75,7 @@ for i in $(seq 60); do curl "${H[@]}" "$U/api/log?limit=2000" | grep -q "lease_e
 curl "${H[@]}" "$U/api/log?limit=2000" | grep -q "lease_expired: reaper killed pgid $PID" || { echo "FAIL: reaper did not fire"; exit 1; }
 kill -0 "$PID" 2>/dev/null && { echo "FAIL: agent $PID still alive"; exit 1; }
 echo "   reaper killed pgid $PID"
-curl "${H[@]}" -X POST "$U/api/tasks/T-5/abort" > /dev/null
+curl "${H[@]}" -X POST "$U/api/tasks/T-5/cancel" > /dev/null
 wait_state T-5 aborted
 sleep 4
 curl "${H[@]}" "$U/api/state" | python3 -c 'import sys,json; a=[x for x in json.load(sys.stdin)["agents"] if x["task_key"]=="T-5"]; sys.exit(1 if a else 0)' || { echo "FAIL: T-5 agent survived abort"; exit 1; }
@@ -131,7 +131,7 @@ echo "10) task budget: editable after creation"
 curl "${H[@]}" -X POST "$U/api/tasks" -d '{"repo":"demo","title":"budget edit","budget_usd":0.5}' > /dev/null
 curl "${H[@]}" -X POST "$U/api/tasks/T-8/budget" -d '{"budget_usd":7}' | python3 -c 'import sys,json; b=json.load(sys.stdin)["budget_usd"]; assert b==7, b' || { echo "FAIL: budget not updated"; exit 1; }
 curl "${H[@]}" "$U/api/tasks/T-8" | python3 -c 'import sys,json; b=json.load(sys.stdin)["budget_usd"]; assert b==7, b' || { echo "FAIL: budget not persisted"; exit 1; }
-curl "${H[@]}" -X POST "$U/api/tasks/T-8/abort" > /dev/null
+curl "${H[@]}" -X POST "$U/api/tasks/T-8/cancel" > /dev/null
 echo "   T-8 budget 0.5 -> 7"
 
 echo "11) repo PAT: worker git-token requests resolve without asking"
@@ -146,5 +146,19 @@ echo "$L" | grep -q '\[secret\] T-9' && { echo "FAIL: T-9 raised a secret questi
 echo "$L" | grep -q 'used the repository credential as github_token' || { echo "FAIL: repository credential not used"; exit 1; }
 echo "$L" | grep -q '^result 11$' || { echo "FAIL: bash output is not the 11-char token length"; exit 1; }
 echo "   worker got the repository PAT as github_token, no question, value never on disk"
+
+echo "12) attachments: upload → bind → worker reads the file through its sandbox"
+PAYLOAD=$CODE418_HOME/payload.txt
+MARK="attachment-payload-$RANDOM-418"
+printf 'payload marker: %s\n' "$MARK" > "$PAYLOAD"
+HF=(-s -H "authorization: Bearer $TOK") # multipart: no forced content-type, curl sets the boundary
+AID=$(curl "${HF[@]}" -F "file=@$PAYLOAD" "$U/api/attachments" | python3 -c 'import sys,json; print(json.load(sys.stdin)["id"])')
+curl "${H[@]}" -X POST "$U/api/tasks" -d "{\"repo\":\"demo\",\"title\":\"read the attachment [attach]\",\"attachment_ids\":[$AID]}" > /dev/null
+wait_state T-10 merged
+curl "${H[@]}" "$U/api/tasks/T-10" | python3 -c 'import sys,json; t=json.load(sys.stdin); assert t["attachments_count"]==1 and t["attachments"][0]["name"]=="payload.txt", t' || { echo "FAIL: task does not show the attachment"; exit 1; }
+L=$(curl "${H[@]}" "$U/api/log?limit=3000" | python3 -c 'import sys,json; [print(e["kind"], e["text"]) for e in json.load(sys.stdin)]')
+echo "$L" | grep -q "task-T-10/payload.txt" || { echo "FAIL: materialized path not in the log"; exit 1; }
+echo "$L" | grep -q "$MARK" || { echo "FAIL: payload marker not in the log (worker did not read the file)"; exit 1; }
+echo "   uploaded #$AID, worker read task-T-10/payload.txt read-only, task merged"
 
 echo "OK"
